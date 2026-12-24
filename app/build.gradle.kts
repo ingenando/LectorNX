@@ -20,6 +20,11 @@ android {
         resValue("string", "app_name", "Lector NX")
     }
     buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
         create("qa") {
             initWith(getByName("release"))
             applicationIdSuffix = ".pruebas"
