@@ -115,6 +115,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val creator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) model.export(uri, exportName, exportFlatten, exportForm)
     }
+    val linkHistory = remember { mutableStateListOf<Progress>() }
+
     fun go(index: Int, anchor: Float = 0f) {
         target = PageJump(index.coerceIn(0, total - 1), anchor.coerceIn(0f, .999f))
         selection = emptyList()
@@ -124,9 +126,19 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         if (left != null && zoom > 1.001f) horizontal = (left * zoom / (zoom - 1f)).coerceIn(0f, 1f)
         go(location.page, location.vertical)
     }
+    fun returnFromLink() {
+        val previous = linkHistory.removeLastOrNull() ?: return
+        horizontal = previous.horizontal
+        zoom = previous.zoom
+        go(previous.page, previous.scroll)
+    }
     fun openLink(link: PdfTarget) {
         when (link) {
-            is PdfTarget.Internal -> follow(link.location)
+            is PdfTarget.Internal -> {
+                if (linkHistory.size >= 30) linkHistory.removeAt(0)
+                linkHistory.add(latestProgress)
+                follow(link.location)
+            }
             is PdfTarget.Web -> {
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -264,6 +276,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             draft != null -> draft = null
             selection.isNotEmpty() || tool != null -> clearSelection()
             searching -> { searching = false; model.search("") }
+            linkHistory.isNotEmpty() -> returnFromLink()
             else -> leave()
         }
     }
@@ -424,6 +437,11 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         DropdownMenuItem({ Text("Buscar") }, { close(::findSelection) })
                         DropdownMenuItem({ Text("Compartir texto") }, { close(::shareSelection) })
                     }
+                }
+            }
+            if (linkHistory.isNotEmpty()) {
+                FilledTonalIconButton(onClick = ::returnFromLink, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver al punto anterior del PDF")
                 }
             }
             if (prefs.indicator && !showBars) Surface(
