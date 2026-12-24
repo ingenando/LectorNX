@@ -239,7 +239,7 @@ private fun MainNavigation(screen: Screen, select: (Screen) -> Unit) {
 }
 
 @Composable
-private fun NavDestination(icon: ImageVector, label: String, selected: Boolean, click: () -> Unit) {
+private fun RowScope.NavDestination(icon: ImageVector, label: String, selected: Boolean, click: () -> Unit) {
     val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).clickable(onClick = click).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {

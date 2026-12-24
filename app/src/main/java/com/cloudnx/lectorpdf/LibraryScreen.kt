@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.cloudnx.lectorpdf
 
 import android.app.Activity
@@ -6,7 +8,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -136,20 +140,25 @@ fun LibraryScreen(model: LectorViewModel) {
 
     if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
         Text("Biblioteca", Modifier.padding(start = 22.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        SectionLabel("Orden", Modifier.padding(start = 18.dp, top = 8.dp))
         ActionRow(Icons.Default.Schedule, "Ordenar por reciente") { menu = false; alphabetic = false }
         ActionRow(Icons.Default.SortByAlpha, "Ordenar por nombre") { menu = false; alphabetic = true }
         Spacer(Modifier.height(22.dp))
     }
     options?.let { document ->
         ModalBottomSheet(onDismissRequest = { options = null }) {
-            Text(document.name, Modifier.padding(start = 22.dp, end = 22.dp, bottom = 8.dp), maxLines = 2,
-                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            ActionRow(Icons.Default.FolderOpen, "Abrir") { options = null; model.open(android.net.Uri.parse(document.uri)) }
-            ActionRow(Icons.Default.Share, "Compartir") { options = null; share = document }
-            ActionRow(Icons.Default.Edit, "Renombrar en la app") { options = null; rename = document }
-            ActionRow(Icons.Default.Info, "Ver detalles") { options = null; details = document }
-            if (document.recent) ActionRow(Icons.Default.RemoveCircleOutline, "Quitar de recientes") { options = null; model.hide(document) }
-            Spacer(Modifier.height(22.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(document.name, Modifier.padding(start = 22.dp, end = 22.dp, bottom = 8.dp), maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                SectionLabel("Archivo", Modifier.padding(start = 18.dp, top = 8.dp))
+                ActionRow(Icons.Default.FolderOpen, "Abrir") { options = null; model.open(android.net.Uri.parse(document.uri)) }
+                ActionRow(Icons.Default.Share, "Compartir") { options = null; share = document }
+                SectionLabel("Biblioteca", Modifier.padding(start = 18.dp, top = 12.dp))
+                ActionRow(Icons.Default.Edit, "Renombrar en la app") { options = null; rename = document }
+                ActionRow(Icons.Default.Info, "Ver detalles") { options = null; details = document }
+                if (document.recent) ActionRow(Icons.Default.RemoveCircleOutline, "Quitar de recientes") { options = null; model.hide(document) }
+                Spacer(Modifier.height(22.dp))
+            }
         }
     }
     rename?.let { document ->
@@ -209,10 +218,9 @@ private fun RecentCover(document: Document, model: LectorViewModel, modifier: Mo
 
 @Composable
 private fun DocumentRow(document: Document, model: LectorViewModel, options: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
     val open = { model.open(android.net.Uri.parse(document.uri)) }
     Column {
-        Row(Modifier.fillMaxWidth().combinedClickable(onClick = open, onLongClick = { menu = true })
+        Row(Modifier.fillMaxWidth().combinedClickable(onClick = open, onLongClick = options)
             .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Thumbnail(document.uri to document.bytes, Modifier.width(40.dp).height(54.dp)) { model.repository.thumbnail(document) }
@@ -233,47 +241,6 @@ private fun DocumentRow(document: Document, model: LectorViewModel, options: () 
 }
 
 private fun pageCount(count: Int) = if (count == 1) "1 página" else "$count páginas"
-
-@Composable
-private fun DocumentCard(document: Document, model: LectorViewModel, showMenu: Boolean,
-                         rename: () -> Unit, details: () -> Unit, share: () -> Unit) {
-    val progress = if (document.pages <= 1) 1f else (document.page + 1).toFloat() / document.pages
-    val open = { model.open(android.net.Uri.parse(document.uri)) }
-    SectionCard {
-        Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 15.dp, vertical = 13.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Thumbnail(document.uri to document.bytes, Modifier.width(42.dp).height(52.dp)) { model.repository.thumbnail(document) }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(document.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${pageCount(document.pages)} · ${readableBytes(document.bytes)} · ${(progress * 100).toInt()} %",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(readableDate(document.opened), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
-                if (showMenu) {
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Opciones de ${document.name}") }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("Abrir") }, leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
-                                onClick = { menu = false; open() })
-                            DropdownMenuItem(text = { Text("Compartir") }, leadingIcon = { Icon(Icons.Default.Share, null) },
-                                onClick = { menu = false; share() })
-                            DropdownMenuItem(text = { Text("Renombrar en la app") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
-                                onClick = { menu = false; rename() })
-                            DropdownMenuItem(text = { Text("Ver detalles") }, leadingIcon = { Icon(Icons.Default.Info, null) },
-                                onClick = { menu = false; details() })
-                            DropdownMenuItem(text = { Text("Quitar de recientes") }, enabled = document.recent, leadingIcon = { Icon(Icons.Default.RemoveCircleOutline, null) },
-                                onClick = { menu = false; model.hide(document) })
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp), drawStopIndicator = {})
-        }
-    }
-}
 
 @Composable
 private fun EmptyLibraryCard(modifier: Modifier = Modifier) {
