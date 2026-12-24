@@ -36,6 +36,7 @@ enum class ToolMode(val label: String, val filename: String) {
     DELETE("Borrar páginas", "PDF sin páginas seleccionadas.pdf"),
     REORDER("Reordenar páginas", "PDF reordenado.pdf"),
     SPLIT("Dividir PDF", "PDF dividido.zip"),
+    COMPRESS("Comprimir PDF", "PDF comprimido.pdf"),
     PDF_TO_IMAGE("PDF a imagen", ""),
     IMAGE_TO_PDF("Imagen a PDF", "Imágenes convertidas.pdf")
 }
@@ -279,6 +280,17 @@ class PdfRepository(private val app: Application) {
                 count
             } finally { temp.delete() }
         }
+
+    suspend fun compressPdf(input: ToolFile, destination: Uri): Long = withContext(Dispatchers.IO) {
+        require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }
+        transient.mkdirs()
+        val temp = File.createTempFile("comprimido-", ".pdf", transient)
+        try {
+            val difference = PdfCompression.compress(input.source.file, temp)
+            write(temp, destination)
+            difference
+        } finally { temp.delete() }
+    }
 
     suspend fun splitPdf(input: ToolFile, destination: Uri, pagesPerPart: Int): Int = withContext(Dispatchers.IO) {
         require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }

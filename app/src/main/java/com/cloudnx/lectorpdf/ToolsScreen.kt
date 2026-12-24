@@ -37,6 +37,7 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.DELETE -> Icons.Default.DeleteOutline
     ToolMode.REORDER -> Icons.Default.Reorder
     ToolMode.SPLIT -> Icons.Default.ContentCut
+    ToolMode.COMPRESS -> Icons.Default.Compress
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
     ToolMode.IMAGE_TO_PDF -> Icons.Default.PictureAsPdf
 }
@@ -53,6 +54,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
                 ToolMode.DELETE -> "Quita páginas seleccionadas de una copia."
                 ToolMode.REORDER -> "Cambia el orden de las páginas con las flechas."
                 ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
+                ToolMode.COMPRESS -> "Reduce imágenes en una copia y conserva el texto."
                 ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
                 ToolMode.IMAGE_TO_PDF -> "Crea un PDF con una imagen por página."
             }
@@ -87,6 +89,8 @@ fun ToolsScreen(model: LectorViewModel) {
                 SectionLabel("Editar PDF")
                 ToolActions(model::changeTool)
             }
+        } else if (mode == ToolMode.COMPRESS) {
+            SimplePdfTool(state, { open.launch(pdfPicker()) }, "Guardar copia comprimida") { create.launch(mode.filename) }
         } else if (mode == ToolMode.SPLIT) {
             val count = state.files.singleOrNull()?.sizes?.size ?: 0
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -229,6 +233,19 @@ fun ToolsScreen(model: LectorViewModel) {
                     parseRange(it, pages)?.let(model::selectPages)
                 }, KeyboardType.Text, { parseRange(it, pages) != null }, "Usa números de 1 a $pages.", "Seleccionar")
             }
+        }
+    }
+}
+
+@Composable
+private fun SimplePdfTool(state: ToolState, choose: () -> Unit, label: String, run: () -> Unit) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val input = state.files.singleOrNull()
+        FilledTonalButton(onClick = choose) { Text(if (input == null) "Elegir PDF" else "Cambiar PDF") }
+        if (input != null) {
+            Text(input.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${input.sizes.size} páginas", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = run) { Text(label) }
         }
     }
 }

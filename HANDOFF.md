@@ -39,3 +39,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - Reordenar páginas muestra miniaturas y permite cambiar su posición con flechas. Conserva los objetos de página para que las referencias internas sigan apuntando a la página movida.
 - Borrar páginas genera una copia nueva y requiere conservar al menos una página. La selección admite miniaturas y rangos.
 - La configuración Gradle activa la generación de recursos requerida por el nombre separado de la variante QA.
+- Comprimir PDF optimiza imágenes opacas grandes y conserva el texto, los recursos vectoriales y la transparencia. Si el resultado no reduce el tamaño, entrega una copia con los mismos bytes del original.

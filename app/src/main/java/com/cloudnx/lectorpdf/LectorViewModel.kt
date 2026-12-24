@@ -504,6 +504,13 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             notice("PDF guardado · ${current.images.size} páginas")
             return@action
         }
+        if (mode == ToolMode.COMPRESS) {
+            val input = current.files.singleOrNull() ?: return@action
+            val saved = repository.compressPdf(input, destination)
+            val formatted = android.text.format.Formatter.formatFileSize(getApplication(), saved)
+            notice(if (saved > 0) "PDF guardado · reducción de $formatted" else "Copia guardada · el tamaño se mantuvo")
+            return@action
+        }
         val pages = repository.executeTool(current.files, destination, current.selected, current.rotations, current.order, mode)
         notice(if (pages == 1) "PDF guardado · 1 página" else "PDF guardado · $pages páginas")
     }
