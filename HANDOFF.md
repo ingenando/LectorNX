@@ -58,3 +58,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - En el host, Tesseract reconoció las dos líneas de la imagen escaneada. Esa prueba valida el archivo de prueba. La inferencia con ML Kit, las vistas y gestos, PdfRenderer, la interacción con formularios, la compresión de imágenes y la impresión quedan pendientes de comprobar en Android. Se respetó la indicación de trabajar sin emulador.
 
 - Se compiló la variante QA con Gradle. Se verificaron el identificador independiente `com.cloudnx.lectorpdf.pruebas`, versión 1.2-pruebas, código 3, Android mínimo 26, alineación de 16 KB y firma v2/v3. La clave de la edición de prueba se conserva fuera de Git.
+- Gradle completó `:app:assembleQa :app:lintQa`. Android Lint informó cero errores y 16 advertencias.
