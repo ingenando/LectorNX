@@ -126,6 +126,10 @@ fun SettingsScreen(model: LectorViewModel, prefs: Preferences) {
                             ToggleRow(Icons.Default.AutoStories, "Página única", "Desliza entre páginas de una en una.", prefs.single) {
                                 model.update { old -> old.copy(single = it) }
                             }
+                            ToggleRow(Icons.Default.ViewColumn, "Doble página en horizontal",
+                                "Muestra dos páginas juntas al girar la pantalla.", prefs.twoPagesLandscape) {
+                                model.update { old -> old.copy(twoPagesLandscape = it) }
+                            }
                             ToggleRow(Icons.Default.ScreenLockPortrait, "Mantener pantalla encendida", "Mientras tengas un PDF abierto.", prefs.keepOn) {
                                 model.update { old -> old.copy(keepOn = it) }
                             }

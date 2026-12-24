@@ -4,6 +4,7 @@ package com.cloudnx.lectorpdf
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +83,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val session = data.session
     val document = session.document
     val total = session.info.sizes.size
+    val columns = if (prefs.twoPagesLandscape && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 2 else 1
     val search by model.search.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -297,7 +300,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 Column(Modifier.weight(1f).padding(end = 4.dp)) {
                     Text(document.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (prefs.indicator) Text("Página ${page + 1} de $total",
+                    if (prefs.indicator) Text(if (columns == 2 && page + 1 < total) "Páginas ${page + 1}–${page + 2} de $total" else "Página ${page + 1} de $total",
                         modifier = Modifier.clickable { panel = "jump" }.padding(vertical = 3.dp),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -323,9 +326,9 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                             leadingIcon = { Icon(Icons.Default.Numbers, null) })
                         if (prefs.single) {
                             DropdownMenuItem(text = { Text("Página anterior") }, enabled = page > 0,
-                                leadingIcon = { Icon(Icons.Default.ChevronLeft, null) }, onClick = { close(); go(page - 1) })
-                            DropdownMenuItem(text = { Text("Página siguiente") }, enabled = page < total - 1,
-                                leadingIcon = { Icon(Icons.Default.ChevronRight, null) }, onClick = { close(); go(page + 1) })
+                                leadingIcon = { Icon(Icons.Default.ChevronLeft, null) }, onClick = { close(); go(page - columns) })
+                            DropdownMenuItem(text = { Text("Página siguiente") }, enabled = page + columns < total,
+                                leadingIcon = { Icon(Icons.Default.ChevronRight, null) }, onClick = { close(); go(page + columns) })
                         }
                         DropdownMenuItem(text = { Text("Índice y miniaturas") },
                             onClick = { close(); panel = "outline" }, leadingIcon = { Icon(Icons.Default.List, null) })
@@ -366,11 +369,13 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             PageViewport(
-                model = model, session = session, single = prefs.single, reading = prefs.reading, zoom = zoom, horizontal = horizontal,
+                model = model, session = session, single = prefs.single, columns = columns, restore = latestProgress,
+                reading = prefs.reading, zoom = zoom, horizontal = horizontal,
                 target = target, notes = byPage, search = hitsByPage, activeHit = selectedHit, selection = selectedPages,
                 firstSelectedPage = selection.firstOrNull()?.page, lastSelectedPage = selection.lastOrNull()?.page, draft = draft,
                 canSelect = session.info.rights.copy && tool?.placesAnnotation != true && draft == null,
                 onProgress = { progress -> latestProgress = progress; page = progress.page },
+                onJumpConsumed = { token -> if (target?.token == token) target = null },
                 onTransform = { amount, dx, focalX ->
                     val next = (zoom * amount).coerceIn(1f, 4f)
                     val offset = horizontal * (zoom - 1f)

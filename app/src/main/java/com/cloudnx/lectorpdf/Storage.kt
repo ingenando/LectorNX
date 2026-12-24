@@ -89,6 +89,7 @@ data class Preferences(
     val textScale: Float = 1f,
     val reading: Reading = Reading.DAY,
     val single: Boolean = false,
+    val twoPagesLandscape: Boolean = false,
     val keepOn: Boolean = true,
     val ownBrightness: Boolean = false,
     val brightness: Float = 0.65f,
@@ -115,6 +116,7 @@ class SettingsRepository(private val context: Context) {
             textScale = number("textScale", 1f),
             reading = Reading.entries.find { it.name == string("reading") } ?: Reading.DAY,
             single = bool("single", false),
+            twoPagesLandscape = bool("twoPagesLandscape", false),
             keepOn = bool("keepOn", true),
             ownBrightness = bool("ownBrightness", false),
             brightness = number("brightness", 0.65f),
@@ -136,6 +138,7 @@ class SettingsRepository(private val context: Context) {
             values[floatPreferencesKey("textScale")] = new.textScale
             values[stringPreferencesKey("reading")] = new.reading.name
             values[booleanPreferencesKey("single")] = new.single
+            values[booleanPreferencesKey("twoPagesLandscape")] = new.twoPagesLandscape
             values[booleanPreferencesKey("keepOn")] = new.keepOn
             values[booleanPreferencesKey("ownBrightness")] = new.ownBrightness
             values[floatPreferencesKey("brightness")] = new.brightness

@@ -85,17 +85,19 @@ private fun Reading.filter(): ColorFilter? = when (this) {
 
 @Composable
 fun PageViewport(
-    model: LectorViewModel, session: ReaderSession, single: Boolean, reading: Reading, zoom: Float, horizontal: Float,
+    model: LectorViewModel, session: ReaderSession, single: Boolean, columns: Int, restore: Progress,
+    reading: Reading, zoom: Float, horizontal: Float,
     target: PageJump?, notes: Map<Int, List<Annotation>>, search: Map<Int, List<Selection>>,
     activeHit: Selection?, selection: Map<Int, Selection>, firstSelectedPage: Int?, lastSelectedPage: Int?,
     draft: TextDraft?, canSelect: Boolean,
-    onProgress: (Progress) -> Unit, onTransform: (scale: Float, horizontalDelta: Float, focalX: Float) -> Unit, onDouble: () -> Unit,
+    onProgress: (Progress) -> Unit, onJumpConsumed: (Long) -> Unit, onTransform: (scale: Float, horizontalDelta: Float, focalX: Float) -> Unit, onDouble: () -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
     onMoveText: (Offset) -> Unit,
     onTap: (Int, Offset) -> Unit, onReveal: () -> Unit, onScrollDirection: (towardsStart: Boolean) -> Unit
 ) {
     val transform by rememberUpdatedState(onTransform)
     val report by rememberUpdatedState(onProgress)
+    val jumpConsumed by rememberUpdatedState(onJumpConsumed)
     val currentZoom by rememberUpdatedState(zoom)
     val currentHorizontal by rememberUpdatedState(horizontal)
     val reveal by rememberUpdatedState(onReveal)
@@ -165,76 +167,88 @@ fun PageViewport(
     ) {
         val viewportWidth = maxWidth
         val viewportHeight = maxHeight
-        val baseWidth = viewportWidth.coerceAtLeast(1.dp)
-        fun continuousHeight(page: Int) = baseWidth / sizes[page].ratio * zoom + 12.dp
+        val gutter = if (columns > 1) 8.dp else 0.dp
+        val pageWidth = ((viewportWidth - gutter) / columns).coerceAtLeast(1.dp)
+        val groups = (sizes.size + columns - 1) / columns
+        fun pagesOf(group: Int) = (group * columns) until minOf((group + 1) * columns, sizes.size)
+        fun pageHeight(index: Int) = pageWidth / sizes[index].ratio * zoom
+        fun groupHeight(group: Int) = pagesOf(group).maxOf(::pageHeight)
 
-        if (!single) {
-            val initialOffset = with(density) { (continuousHeight(document.page).toPx() * document.scroll).roundToInt() }.coerceAtLeast(0)
-            val list = rememberLazyListState(document.page, initialOffset)
-            SideEffect { verticalScroll = list }
-            LaunchedEffect(target) {
-                val jump = target ?: return@LaunchedEffect
-                val offset = with(density) { (continuousHeight(jump.page).toPx() * jump.anchor).roundToInt() }
-                list.scrollToItem(jump.page, offset)
-            }
-            LaunchedEffect(list, viewportWidth, zoom, horizontal) {
-                snapshotFlow {
-                    val index = list.firstVisibleItemIndex.coerceIn(sizes.indices)
-                    val height = with(density) { continuousHeight(index).toPx() }.coerceAtLeast(1f)
-                    Progress(document.uri, index, (list.firstVisibleItemScrollOffset / height).coerceIn(0f, .999f), zoom, horizontal)
-                }.collect { report(it) }
-            }
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
-                items(sizes.size, key = { it }) { index ->
-                    val height = baseWidth / sizes[index].ratio * zoom
-                    PageSurface(model, session, index, Modifier.fillMaxWidth().height(height),
-                        drawnWidth = with(density) { (baseWidth * zoom).toPx() },
-                        reading = reading, horizontal = horizontal, zoom = zoom, notes = notes[index].orEmpty(), matches = search[index].orEmpty(),
-                        active = activeHit?.takeIf { it.page == index }, selection = selection[index],
-                        startHandle = index == firstSelectedPage, endHandle = index == lastSelectedPage,
-                        draft = draft?.takeIf { it.page == index }, canSelect = canSelect, onTap = { onTap(index, it) },
-                        onDouble = onDouble, onSelect = onSelect, onSelectionFinished = onSelectionFinished, onAdjustSelection = onAdjustSelection,
-                        onMoveText = onMoveText, onPan = { dx, dy -> transform(1f, dx, .5f); panVertically(dy) })
-                    Spacer(Modifier.height(12.dp))
-                }
-                val tail = (viewportHeight - continuousHeight(sizes.lastIndex) - 12.dp).coerceAtLeast(0.dp)
-                if (tail > 0.dp) item(key = "margen") { Spacer(Modifier.height(tail)) }
-            }
-        } else {
-            val pager = rememberPagerState(initialPage = document.page, pageCount = { sizes.size })
-            var scrollTarget by remember { mutableStateOf<PageJump?>(null) }
-            LaunchedEffect(target) {
-                val jump = target ?: return@LaunchedEffect
-                pager.scrollToPage(jump.page)
-                scrollTarget = jump
-            }
-            HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = zoom <= 1.001f && draft == null) { index ->
-                val pageHeight = baseWidth / sizes[index].ratio * zoom
-                val startOffset = if (index == document.page) with(density) { (pageHeight.toPx() * document.scroll).roundToInt() } else 0
-                val scroll = rememberScrollState(initial = startOffset.coerceAtLeast(0))
-                if (pager.currentPage == index) SideEffect { verticalScroll = scroll }
-                LaunchedEffect(scrollTarget, index) {
-                    val jump = scrollTarget ?: return@LaunchedEffect
-                    if (jump.page == index) scroll.scrollTo(with(density) { (pageHeight.toPx() * jump.anchor).roundToInt() })
-                }
-                LaunchedEffect(scroll, index, pageHeight, viewportWidth) {
-                    snapshotFlow {
-                        if (pager.currentPage == index) with(density) {
-                            val fraction = scroll.value / pageHeight.toPx().coerceAtLeast(1f)
-                            Progress(document.uri, index, fraction, currentZoom, currentHorizontal)
-                        } else null
-                    }.collect { if (it != null) report(it) }
-                }
-                Column(Modifier.fillMaxSize().verticalScroll(scroll),
-                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    PageSurface(model, session, index, Modifier.fillMaxWidth().height(pageHeight),
-                        drawnWidth = with(density) { (baseWidth * zoom).toPx() }, reading = reading, horizontal = horizontal, zoom = zoom,
+        @Composable
+        fun PageGroup(group: Int) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                for (index in pagesOf(group)) key(index) {
+                    PageSurface(model, session, index, Modifier.width(pageWidth).height(pageHeight(index)),
+                        drawnWidth = with(density) { (pageWidth * zoom).toPx() },
+                        reading = reading, horizontal = horizontal, zoom = zoom,
                         notes = notes[index].orEmpty(), matches = search[index].orEmpty(),
                         active = activeHit?.takeIf { it.page == index }, selection = selection[index],
                         startHandle = index == firstSelectedPage, endHandle = index == lastSelectedPage,
                         draft = draft?.takeIf { it.page == index }, canSelect = canSelect, onTap = { onTap(index, it) },
-                        onDouble = onDouble, onSelect = onSelect, onSelectionFinished = onSelectionFinished, onAdjustSelection = onAdjustSelection,
-                        onMoveText = onMoveText, onPan = { dx, dy -> transform(1f, dx, .5f); panVertically(dy) })
+                        onDouble = onDouble, onSelect = onSelect, onSelectionFinished = onSelectionFinished,
+                        onAdjustSelection = onAdjustSelection, onMoveText = onMoveText,
+                        onPan = { dx, dy -> transform(1f, dx, .5f); panVertically(dy) })
+                }
+            }
+        }
+
+        key(columns, single) {
+            val initialGroup = remember { (restore.page / columns).coerceIn(0, groups - 1) }
+            val initialScroll = remember { restore.scroll }
+            if (!single) {
+                val initialOffset = with(density) { (groupHeight(initialGroup).toPx() * initialScroll).roundToInt() }.coerceAtLeast(0)
+                val list = rememberLazyListState(initialGroup, initialOffset)
+                SideEffect { verticalScroll = list }
+                LaunchedEffect(target) {
+                    val jump = target ?: return@LaunchedEffect
+                    val offset = with(density) { (pageHeight(jump.page).toPx() * jump.anchor).roundToInt() }
+                    list.scrollToItem(jump.page / columns, offset)
+                    jumpConsumed(jump.token)
+                }
+                LaunchedEffect(list, viewportWidth, zoom, horizontal) {
+                    snapshotFlow {
+                        val group = list.firstVisibleItemIndex.coerceIn(0, groups - 1)
+                        val height = with(density) { groupHeight(group).toPx() }.coerceAtLeast(1f)
+                        Progress(document.uri, group * columns, (list.firstVisibleItemScrollOffset / height).coerceIn(0f, .999f), zoom, horizontal)
+                    }.collect { report(it) }
+                }
+                LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    items(groups, key = { it }) { group ->
+                        PageGroup(group)
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    val tail = (viewportHeight - groupHeight(groups - 1) - 24.dp).coerceAtLeast(0.dp)
+                    if (tail > 0.dp) item(key = "margen") { Spacer(Modifier.height(tail)) }
+                }
+            } else {
+                val pager = rememberPagerState(initialPage = initialGroup, pageCount = { groups })
+                var scrollTarget by remember { mutableStateOf<PageJump?>(null) }
+                LaunchedEffect(target) {
+                    val jump = target ?: return@LaunchedEffect
+                    pager.scrollToPage(jump.page / columns)
+                    scrollTarget = jump
+                    jumpConsumed(jump.token)
+                }
+                HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = zoom <= 1.001f && draft == null) { group ->
+                    val height = groupHeight(group)
+                    val startOffset = if (group == initialGroup) with(density) { (height.toPx() * initialScroll).roundToInt() } else 0
+                    val scroll = rememberScrollState(initial = startOffset.coerceAtLeast(0))
+                    if (pager.currentPage == group) SideEffect { verticalScroll = scroll }
+                    LaunchedEffect(scrollTarget, group) {
+                        val jump = scrollTarget ?: return@LaunchedEffect
+                        if (jump.page / columns == group) scroll.scrollTo(with(density) { (pageHeight(jump.page).toPx() * jump.anchor).roundToInt() })
+                    }
+                    LaunchedEffect(scroll, group, height, viewportWidth) {
+                        snapshotFlow {
+                            if (pager.currentPage == group) with(density) {
+                                val fraction = scroll.value / height.toPx().coerceAtLeast(1f)
+                                Progress(document.uri, group * columns, fraction, currentZoom, currentHorizontal)
+                            } else null
+                        }.collect { if (it != null) report(it) }
+                    }
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.Center) {
+                        PageGroup(group)
+                    }
                 }
             }
         }
