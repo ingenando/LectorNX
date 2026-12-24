@@ -18,3 +18,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 - La selección conserva sus manijas y abre un menú con Copiar, Seleccionar todo, Subrayar, Buscar y Compartir texto. El menú queda accesible desde las opciones del lector después de mover una manija.
 - Los vínculos internos conservan un historial de hasta 30 posiciones del PDF. El botón sobre la página y el botón Atrás restauran la página, el desplazamiento y el zoom anteriores.
+- Abrir con ofrece el PDF al selector de lectores de Android mediante FileProvider. Lector NX también recibe PDFs desde Abrir con y Compartir de otras aplicaciones.

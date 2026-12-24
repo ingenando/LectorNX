@@ -5,7 +5,9 @@ package com.cloudnx.lectorpdf
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -85,7 +88,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openIntent(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW) intent.data?.let { model.open(it, intent.flags) }
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        if (uri != null && uri.scheme == "content") model.open(uri, intent.flags)
     }
 }
 
@@ -348,6 +356,19 @@ fun launchShare(context: Context, model: LectorViewModel, share: PreparedShare, 
     }
 }
 
+
+internal fun openPdfWith(context: Context, model: LectorViewModel, share: PreparedShare) {
+    val uri = share.uris.single()
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, share.type).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        clipData = ClipData.newUri(context.contentResolver, "PDF de Lector NX", uri)
+    }
+    val chooser = Intent.createChooser(view, "Abrir PDF con").putExtra(
+        Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java))
+    )
+    try { context.startActivity(chooser) }
+    catch (_: ActivityNotFoundException) { model.notice("No hay otro lector de PDF disponible.") }
+}
 
 private enum class ShareStage { ROOT, PAGE_SCOPE, PAGE_PICKER, IMAGE_OPTIONS }
 
