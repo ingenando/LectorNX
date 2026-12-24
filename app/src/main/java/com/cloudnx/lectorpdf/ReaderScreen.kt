@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -404,6 +403,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 },
                 onDouble = { focal ->
                     toolbarVisible = true
+                    bars = true
                     val wasZoomed = zoom > 1.05f
                     zoom = if (wasZoomed) 1f else 2f
                     horizontal = if (wasZoomed) .5f else focal.x.coerceIn(0f, 1f)
@@ -433,8 +433,9 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 onMoveText = { at -> draft = draft?.copy(position = at) },
                 onAccessibleLink = ::openLink,
                 onTap = { index, point ->
-                    val wasHidden = !toolbarVisible
+                    val wasHidden = !toolbarVisible || !bars
                     toolbarVisible = true
+                    if (wasHidden) bars = true
                     val note = byPage[index]?.lastOrNull { annotation ->
                         annotation.kind in setOf("note", "text") && annotation.boxes().any { it.distance(point.x, point.y) < .015f }
                     }
@@ -466,14 +467,18 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     FilledTonalIconButton(onClick = { selectionMenu = true }) {
                         Icon(Icons.Default.MoreHoriz, "Acciones de selección")
                     }
-                    DropdownMenu(selectionMenu, { selectionMenu = false }, properties = PopupProperties(focusable = false)) {
-                        fun close(action: () -> Unit) { selectionMenu = false; action() }
-                        DropdownMenuItem({ Text("Copiar") }, { close(::copySelection) })
-                        DropdownMenuItem({ Text("Seleccionar todo") }, { close(::selectDocument) })
-                        DropdownMenuItem({ Text("Subrayar") }, { close { mark("underline", prefs.underline.argb) } })
-                        DropdownMenuItem({ Text("Buscar") }, { close(::findSelection) })
-                        DropdownMenuItem({ Text("Compartir texto") }, { close(::shareSelection) })
+                }
+                if (selectionMenu) ReaderList("Acciones de selección", { selectionMenu = false }) {
+                    fun close(action: () -> Unit) {
+                        selectionMenu = false
+                        action()
                     }
+                    item { SectionLabel("Texto seleccionado", Modifier.padding(start = 18.dp, top = 8.dp)) }
+                    item { ActionRow(Icons.Default.ContentCopy, "Copiar") { close(::copySelection) } }
+                    item { ActionRow(Icons.Default.SelectAll, "Seleccionar todo") { close(::selectDocument) } }
+                    item { ActionRow(Icons.Default.FormatUnderlined, "Subrayar") { close { mark("underline", prefs.underline.argb) } } }
+                    item { ActionRow(Icons.Default.Search, "Buscar") { close(::findSelection) } }
+                    item { ActionRow(Icons.Default.Share, "Compartir texto") { close(::shareSelection) } }
                 }
             }
             if (linkHistory.isNotEmpty()) {
