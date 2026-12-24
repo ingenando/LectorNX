@@ -15,8 +15,18 @@ android {
         applicationId = "com.cloudnx.lectorpdf"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
+        resValue("string", "app_name", "Lector NX")
+    }
+    buildTypes {
+        create("qa") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".pruebas"
+            versionNameSuffix = "-pruebas"
+            resValue("string", "app_name", "Lector NX Pruebas")
+            matchingFallbacks += "release"
+        }
     }
     buildFeatures {
         buildConfig = true
