@@ -30,6 +30,7 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        resValues = true
         compose = true
     }
     compileOptions {
