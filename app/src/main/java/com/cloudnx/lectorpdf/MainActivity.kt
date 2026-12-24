@@ -45,6 +45,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -242,7 +243,7 @@ private fun MainNavigation(screen: Screen, select: (Screen) -> Unit, openPdf: ()
 @Composable
 private fun NavDestination(icon: ImageVector, label: String, selected: Boolean, click: () -> Unit) {
     val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.weight(1f).clickable(onClick = click).padding(vertical = 8.dp),
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).clickable(onClick = click).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, label, tint = color, modifier = Modifier.size(24.dp))
         Text(label, color = color, style = MaterialTheme.typography.labelSmall)
