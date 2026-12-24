@@ -40,3 +40,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - Borrar páginas genera una copia nueva y requiere conservar al menos una página. La selección admite miniaturas y rangos.
 - La configuración Gradle activa la generación de recursos requerida por el nombre separado de la variante QA.
 - Comprimir PDF optimiza imágenes opacas grandes y conserva el texto, los recursos vectoriales y la transparencia. Si el resultado no reduce el tamaño, entrega una copia con los mismos bytes del original.
+- Imprimir abre el servicio de Android desde Herramientas o el lector. Admite rangos y conserva los cambios del lector cuando el PDF autoriza exportarlos. Los archivos de impresión se preparan en caché.

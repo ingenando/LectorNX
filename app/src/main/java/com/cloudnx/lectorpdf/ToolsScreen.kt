@@ -37,6 +37,7 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.DELETE -> Icons.Default.DeleteOutline
     ToolMode.REORDER -> Icons.Default.Reorder
     ToolMode.SPLIT -> Icons.Default.ContentCut
+    ToolMode.PRINT -> Icons.Default.Print
     ToolMode.COMPRESS -> Icons.Default.Compress
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
     ToolMode.IMAGE_TO_PDF -> Icons.Default.PictureAsPdf
@@ -54,6 +55,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
                 ToolMode.DELETE -> "Quita páginas seleccionadas de una copia."
                 ToolMode.REORDER -> "Cambia el orden de las páginas con las flechas."
                 ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
+                ToolMode.PRINT -> "Envía el documento al servicio de impresión de Android."
                 ToolMode.COMPRESS -> "Reduce imágenes en una copia y conserva el texto."
                 ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
                 ToolMode.IMAGE_TO_PDF -> "Crea un PDF con una imagen por página."
@@ -65,6 +67,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
 
 @Composable
 fun ToolsScreen(model: LectorViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val state by model.tool.collectAsStateWithLifecycle()
     val mode = state.mode
     var range by remember { mutableStateOf(false) }
@@ -88,6 +91,10 @@ fun ToolsScreen(model: LectorViewModel) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionLabel("Editar PDF")
                 ToolActions(model::changeTool)
+            }
+        } else if (mode == ToolMode.PRINT) {
+            SimplePdfTool(state, { open.launch(pdfPicker()) }, "Imprimir") {
+                model.preparePrint { printPdf(context, model, it) }
             }
         } else if (mode == ToolMode.COMPRESS) {
             SimplePdfTool(state, { open.launch(pdfPicker()) }, "Guardar copia comprimida") { create.launch(mode.filename) }

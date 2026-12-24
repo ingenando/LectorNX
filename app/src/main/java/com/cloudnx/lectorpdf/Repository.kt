@@ -36,6 +36,7 @@ enum class ToolMode(val label: String, val filename: String) {
     DELETE("Borrar páginas", "PDF sin páginas seleccionadas.pdf"),
     REORDER("Reordenar páginas", "PDF reordenado.pdf"),
     SPLIT("Dividir PDF", "PDF dividido.zip"),
+    PRINT("Imprimir", ""),
     COMPRESS("Comprimir PDF", "PDF comprimido.pdf"),
     PDF_TO_IMAGE("PDF a imagen", ""),
     IMAGE_TO_PDF("Imagen a PDF", "Imágenes convertidas.pdf")
@@ -280,6 +281,32 @@ class PdfRepository(private val app: Application) {
                 count
             } finally { temp.delete() }
         }
+
+    internal suspend fun printable(
+        source: Source, count: Int, rights: PdfRights? = null, document: String? = null,
+        annotations: List<Annotation> = emptyList(), fields: Map<String, List<String>> = emptyMap()
+    ): PrintablePdf = withContext(Dispatchers.IO) {
+        val canPrint = rights?.print ?: PdfEngine.open(source.file).use { it.currentAccessPermission.canPrint() }
+        require(canPrint) { "El PDF restringe la impresión." }
+        val folder = newShareFolder()
+        val staged = File(folder, "impresion.pdf")
+        try {
+            if (rights?.export == true && document != null && (annotations.isNotEmpty() || fields.isNotEmpty())) {
+                PdfEngine.edit(source.file, staged, key(document), annotations, fields, false)
+            } else if (rights == null) {
+                PdfEngine.open(source.file).use {
+                    if (it.isEncrypted) {
+                        it.isAllSecurityToBeRemoved = true
+                        it.save(staged)
+                    } else source.file.copyTo(staged)
+                }
+            } else source.file.copyTo(staged)
+            PrintablePdf(staged, source.name, count)
+        } catch (failure: Exception) {
+            folder.deleteRecursively()
+            throw failure
+        }
+    }
 
     suspend fun compressPdf(input: ToolFile, destination: Uri): Long = withContext(Dispatchers.IO) {
         require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }

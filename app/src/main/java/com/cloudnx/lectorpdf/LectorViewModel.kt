@@ -490,6 +490,18 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             current.copy(rotations = rotations.filterValues { it != 0 })
         }
     }
+    internal fun preparePrint(ready: (PrintablePdf) -> Unit) = action("Preparando impresión…") {
+        val input = tool.value.files.singleOrNull() ?: return@action
+        ready(repository.printable(input.source, input.sizes.size))
+    }
+
+    internal fun printReader(ready: (PrintablePdf) -> Unit) = action("Preparando impresión…") {
+        val current = reader.value ?: return@action
+        val session = current.session
+        ready(repository.printable(session.source, session.info.sizes.size, session.info.rights,
+            session.document.uri, current.annotations, current.form))
+    }
+
     fun splitPdf(destination: Uri, pagesPerPart: Int) = action("Dividiendo el PDF…") {
         val input = tool.value.files.singleOrNull() ?: return@action
         val count = repository.splitPdf(input, destination, pagesPerPart)

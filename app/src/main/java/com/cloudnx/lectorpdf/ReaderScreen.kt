@@ -326,6 +326,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                             DropdownMenuItem(text = { Text("Seleccionar todo") }, leadingIcon = { Icon(Icons.Default.SelectAll, null) },
                                 onClick = { close(); selectDocument() })
                         }
+                        DropdownMenuItem(text = { Text("Imprimir") }, leadingIcon = { Icon(Icons.Default.Print, null) },
+                            enabled = session.info.rights.print, onClick = { close(); model.printReader { printPdf(context, model, it) } })
                         DropdownMenuItem(text = { Text("Abrir con…") }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) },
                             onClick = { close(); model.sharePdf(document) { openPdfWith(context, model, it) } })
                         DropdownMenuItem(text = { Text("Ir a una página") }, onClick = { close(); panel = "jump" },
