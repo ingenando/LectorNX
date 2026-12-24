@@ -1,0 +1,190 @@
+package com.cloudnx.lectorpdf
+
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+@Composable
+fun LibraryScreen(model: LectorViewModel) {
+    val documents by model.library.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    var alphabetic by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf<Document?>(null) }
+    var details by remember { mutableStateOf<Document?>(null) }
+    var share by remember { mutableStateOf<Document?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            getUris(data).firstOrNull()?.let { model.open(it, data.flags) }
+        }
+    }
+    val openPicker = { picker.launch(pdfPicker()) }
+    val visible = documents.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val recent = visible.filter(Document::recent)
+    val sorted = if (alphabetic) visible.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, Document::name)) else visible
+
+    Column(Modifier.fillMaxSize()) {
+        TopHeading("Lector NX") {
+            Box {
+                RoundAction(Icons.Default.MoreHoriz, "Menú de biblioteca", { menu = true })
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("Ordenar por reciente") }, leadingIcon = { Icon(Icons.Default.Schedule, null) },
+                        onClick = { menu = false; alphabetic = false })
+                    DropdownMenuItem(text = { Text("Ordenar por nombre") }, leadingIcon = { Icon(Icons.Default.SortByAlpha, null) },
+                        onClick = { menu = false; alphabetic = true })
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 11.dp, end = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                item {
+                    Text("Tu biblioteca", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                    Text("PDF guardados en tu dispositivo",
+                        Modifier.padding(top = 7.dp, bottom = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                if (documents.isNotEmpty()) {
+                    item {
+                        OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            shape = MaterialTheme.shapes.large, placeholder = { Text("Buscar en la biblioteca") },
+                            leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = {
+                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Borrar búsqueda") }
+                            })
+                    }
+                }
+                if (query.isBlank() && recent.isNotEmpty() && !alphabetic) {
+                    item { SectionLabel("Recientes", Modifier.padding(top = 10.dp)) }
+                    items(recent.take(3), key = { "recent-${it.uri}" }) { document ->
+                        DocumentCard(document, model, false, {}, {}, {})
+                    }
+                }
+                if (documents.isEmpty()) {
+                    item { EmptyLibraryCard(Modifier.padding(top = 8.dp, bottom = 7.dp)) }
+                }
+                if (sorted.isNotEmpty()) {
+                    item { SectionLabel(if (query.isBlank()) "Todos tus PDF" else "Resultados", Modifier.padding(top = 7.dp)) }
+                    items(sorted, key = { it.uri }) { document ->
+                        DocumentCard(document, model, true, { rename = document }, { details = document }, { share = document })
+                    }
+                } else if (query.isNotBlank()) {
+                    item { Text("No se encontraron PDF con ese nombre.", Modifier.padding(vertical = 20.dp)) }
+                }
+            }
+            ExtendedFloatingActionButton(
+                onClick = openPicker, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                icon = { Icon(Icons.Default.Add, null) }, text = { Text("Abrir PDF") }
+            )
+        }
+    }
+
+    rename?.let { document ->
+        InputDialog("Renombrar en la biblioteca", "Nombre visible", document.name, { rename = null },
+            { model.rename(document, it) }, valid = { it.isNotBlank() && it.length <= 160 }, action = "Guardar")
+    }
+    details?.let { document ->
+        AlertDialog(onDismissRequest = { details = null }, title = { Text("Detalles del PDF") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(document.name, fontWeight = FontWeight.SemiBold)
+                    if (document.originalName != document.name) Text("Archivo original · ${document.originalName}")
+                    Text("${pageCount(document.pages)} · ${readableBytes(document.bytes)}")
+                    Text("Última apertura · ${readableDate(document.opened)}")
+                    Text("Página ${document.page + 1} de ${document.pages}")
+                }
+            }, confirmButton = { TextButton(onClick = { details = null }) { Text("Cerrar") } })
+    }
+    share?.let { ShareSheet(model, it, null, 0, { share = null }) }
+}
+
+private fun pageCount(count: Int) = if (count == 1) "1 página" else "$count páginas"
+
+@Composable
+private fun DocumentCard(document: Document, model: LectorViewModel, showMenu: Boolean,
+                         rename: () -> Unit, details: () -> Unit, share: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val progress = if (document.pages <= 1) 1f else (document.page + 1).toFloat() / document.pages
+    val open = { model.open(android.net.Uri.parse(document.uri)) }
+    SectionCard {
+        Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 15.dp, vertical = 13.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Thumbnail(document.uri to document.bytes, Modifier.width(42.dp).height(52.dp)) { model.repository.thumbnail(document) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(document.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${pageCount(document.pages)} · ${readableBytes(document.bytes)} · ${(progress * 100).toInt()} %",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(readableDate(document.opened), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                if (showMenu) {
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Opciones de ${document.name}") }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text("Abrir") }, leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
+                                onClick = { menu = false; open() })
+                            DropdownMenuItem(text = { Text("Compartir") }, leadingIcon = { Icon(Icons.Default.Share, null) },
+                                onClick = { menu = false; share() })
+                            DropdownMenuItem(text = { Text("Renombrar en la app") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                onClick = { menu = false; rename() })
+                            DropdownMenuItem(text = { Text("Ver detalles") }, leadingIcon = { Icon(Icons.Default.Info, null) },
+                                onClick = { menu = false; details() })
+                            DropdownMenuItem(text = { Text("Quitar de recientes") }, enabled = document.recent, leadingIcon = { Icon(Icons.Default.RemoveCircleOutline, null) },
+                                onClick = { menu = false; model.hide(document) })
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp), drawStopIndicator = {})
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryCard(modifier: Modifier = Modifier) {
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Box {
+            Canvas(Modifier.matchParentSize()) {
+                val inset = 1.dp.toPx()
+                drawRoundRect(outline, topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                    size = Size(size.width - 2 * inset, size.height - 2 * inset), cornerRadius = CornerRadius(30.dp.toPx()),
+                    style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))))
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                IconBadge(Icons.Default.UploadFile, modifier = Modifier.padding(bottom = 3.dp))
+                Text("Añade tu primer PDF", textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Toca Abrir PDF para elegir un archivo de tu dispositivo.", textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}

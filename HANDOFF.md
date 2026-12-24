@@ -1,0 +1,15 @@
+# Continuidad de Lector NX
+
+Base restaurada del ZIP verificado de Lector NX 1.1. El lector conserva Jetpack Compose, Material 3 Expressive, PdfRenderer y PDFBox. Los resultados de edición se guardan en copias.
+
+## Auditoría inicial
+
+| Bloque | En la 1.1 | Pendiente de revisión o implementación |
+| --- | --- | --- |
+| Básico | Selección con manijas, copia, enlaces, búsqueda con contador, apertura externa, avance y zoom persistidos, doble toque, barra rápida e ir a página | Menú de selección completo, regreso tras enlaces internos, compartir PDF para abrir en otro lector y contraseña |
+| Comodidad | Miniaturas, marcadores, modo oscuro, pantalla completa, lectura continua o por página y recientes | Doble página en horizontal y favoritos |
+| Anotar | Subrayar, tachar, notas, texto libre, AcroForm y copia anotada | Dibujo, borrador, deshacer, rehacer y firma manuscrita |
+| Herramientas | Unir, extraer, rotar, PDF a imágenes e imágenes a PDF | Dividir, reordenar, borrar páginas, comprimir, imprimir y OCR |
+| Diseño | Tema y componentes existentes de la app | Gestos, respuesta, animación y accesibilidad según la guía solicitada |
+
+El APK de entrega se instala como una app aparte. La validación y el estado de cada bloque se registran a continuación.

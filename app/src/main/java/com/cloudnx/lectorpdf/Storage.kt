@@ -1,0 +1,152 @@
+package com.cloudnx.lectorpdf
+
+import android.content.Context
+import androidx.datastore.preferences.core.*
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+@Entity(tableName = "documents")
+data class Document(
+    @PrimaryKey val uri: String,
+    val originalName: String,
+    val name: String,
+    val pages: Int,
+    val bytes: Long,
+    val opened: Long,
+    val recent: Boolean = true,
+    val page: Int = 0,
+    val scroll: Float = 0f,
+    val zoom: Float = 1f,
+    val horizontal: Float = 0.5f,
+    val savedCopy: String? = null,
+    val formData: String = "{}"
+)
+
+@Entity(tableName = "bookmarks", primaryKeys = ["uri", "page"])
+data class Bookmark(val uri: String, val page: Int)
+
+@Entity(tableName = "annotations", indices = [Index("uri")])
+data class Annotation(
+    @PrimaryKey val id: String,
+    val uri: String,
+    val page: Int,
+    val kind: String,
+    val color: Int,
+    val geometry: String,
+    val text: String = "",
+    val size: Float = 14f,
+    val auto: Boolean = true
+) {
+    fun boxes(): List<Box> = geometry.split(';').mapNotNull { item ->
+        val coords = item.split(',').mapNotNull(String::toFloatOrNull)
+        if (coords.size == 4) Box(coords[0], coords[1], coords[2], coords[3]) else null
+    }
+}
+
+@Dao
+interface LibraryDao {
+    @Query("SELECT * FROM documents ORDER BY opened DESC") fun library(): Flow<List<Document>>
+    @Query("SELECT * FROM documents WHERE uri = :uri") suspend fun find(uri: String): Document?
+    @Upsert suspend fun put(document: Document)
+    @Query("UPDATE documents SET page = :page, scroll = :scroll, zoom = :zoom, horizontal = :horizontal WHERE uri = :uri")
+    suspend fun progress(uri: String, page: Int, scroll: Float, zoom: Float, horizontal: Float)
+    @Query("UPDATE documents SET name = :name WHERE uri = :uri") suspend fun rename(uri: String, name: String)
+    @Query("UPDATE documents SET recent = 0 WHERE uri = :uri") suspend fun hide(uri: String)
+    @Query("UPDATE documents SET savedCopy = :copy, formData = :formData WHERE uri = :uri") suspend fun saveCopy(uri: String, copy: String, formData: String)
+    @Query("SELECT * FROM bookmarks WHERE uri = :uri ORDER BY page") fun bookmarks(uri: String): Flow<List<Bookmark>>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun bookmark(bookmark: Bookmark)
+    @Query("DELETE FROM bookmarks WHERE uri = :uri AND page = :page") suspend fun unbookmark(uri: String, page: Int)
+    @Query("SELECT * FROM annotations WHERE uri = :uri ORDER BY page, rowid") fun annotations(uri: String): Flow<List<Annotation>>
+    @Upsert suspend fun annotate(annotation: Annotation)
+    @Query("DELETE FROM annotations WHERE id = :id") suspend fun deleteAnnotation(id: String)
+}
+
+@Database(entities = [Document::class, Bookmark::class, Annotation::class], version = 1)
+abstract class LibraryDatabase : RoomDatabase() {
+    abstract fun library(): LibraryDao
+}
+
+enum class Appearance(val label: String) {
+    DARK("Gris oscuro"), AMOLED("Negro AMOLED"), SEPIA("Sepia"), LIGHT("Claro"), SYSTEM("Sistema")
+}
+enum class Reading(val label: String) { DAY("Día"), SEPIA("Sepia"), NIGHT("Noche") }
+enum class Accent(val label: String) {
+    BLUE("Azul"), GREEN("Verde"), PURPLE("Morado"), ORANGE("Naranja"), DYNAMIC("Material You")
+}
+enum class MarkColor(val label: String, val argb: Int) {
+    YELLOW("Amarillo", 0xFFFFD648.toInt()),
+    GREEN("Verde", 0xFF62CE80.toInt()),
+    BLUE("Azul", 0xFF52A5FF.toInt()),
+    PINK("Rosa", 0xFFEF80AF.toInt()),
+    ORANGE("Naranja", 0xFFFF974B.toInt());
+}
+
+data class Preferences(
+    val appearance: Appearance = Appearance.DARK,
+    val accent: Accent = Accent.BLUE,
+    val textScale: Float = 1f,
+    val reading: Reading = Reading.DAY,
+    val single: Boolean = false,
+    val keepOn: Boolean = true,
+    val ownBrightness: Boolean = false,
+    val brightness: Float = 0.65f,
+    val indicator: Boolean = true,
+    val fullscreen: Boolean = false,
+    val lockRotation: Boolean = false,
+    val highlight: MarkColor = MarkColor.YELLOW,
+    val underline: MarkColor = MarkColor.BLUE,
+    val autoSave: Boolean = true,
+    val dpi: Int = 300
+)
+
+private val Context.lectorSettings by preferencesDataStore("lector_nx")
+
+class SettingsRepository(private val context: Context) {
+    private val store = context.lectorSettings
+    private fun read(values: androidx.datastore.preferences.core.Preferences): Preferences {
+        fun string(key: String) = values[stringPreferencesKey(key)]
+        fun bool(key: String, fallback: Boolean) = values[booleanPreferencesKey(key)] ?: fallback
+        fun number(key: String, fallback: Float) = values[floatPreferencesKey(key)] ?: fallback
+        return Preferences(
+            appearance = Appearance.entries.find { it.name == string("appearance") } ?: Appearance.DARK,
+            accent = Accent.entries.find { it.name == string("accent") } ?: Accent.BLUE,
+            textScale = number("textScale", 1f),
+            reading = Reading.entries.find { it.name == string("reading") } ?: Reading.DAY,
+            single = bool("single", false),
+            keepOn = bool("keepOn", true),
+            ownBrightness = bool("ownBrightness", false),
+            brightness = number("brightness", 0.65f),
+            indicator = bool("indicator", true),
+            fullscreen = bool("fullscreen", false),
+            lockRotation = bool("lockRotation", false),
+            highlight = MarkColor.entries.find { it.name == string("highlight") } ?: MarkColor.YELLOW,
+            underline = MarkColor.entries.find { it.name == string("underline") } ?: MarkColor.BLUE,
+            autoSave = bool("autoSave", true),
+            dpi = values[intPreferencesKey("dpi")] ?: 300
+        )
+    }
+    val values = store.data.map(::read)
+    suspend fun update(change: (Preferences) -> Preferences) {
+        store.edit { values ->
+            val new = change(read(values))
+            values[stringPreferencesKey("appearance")] = new.appearance.name
+            values[stringPreferencesKey("accent")] = new.accent.name
+            values[floatPreferencesKey("textScale")] = new.textScale
+            values[stringPreferencesKey("reading")] = new.reading.name
+            values[booleanPreferencesKey("single")] = new.single
+            values[booleanPreferencesKey("keepOn")] = new.keepOn
+            values[booleanPreferencesKey("ownBrightness")] = new.ownBrightness
+            values[floatPreferencesKey("brightness")] = new.brightness
+            values[booleanPreferencesKey("indicator")] = new.indicator
+            values[booleanPreferencesKey("fullscreen")] = new.fullscreen
+            values[booleanPreferencesKey("lockRotation")] = new.lockRotation
+            values[stringPreferencesKey("highlight")] = new.highlight.name
+            values[stringPreferencesKey("underline")] = new.underline.name
+            values[booleanPreferencesKey("autoSave")] = new.autoSave
+            values[intPreferencesKey("dpi")] = new.dpi
+        }
+    }
+    suspend fun reset() { store.edit { it.clear() } }
+}
