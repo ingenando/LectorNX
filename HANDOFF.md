@@ -47,3 +47,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 - La guía apple-design se aplicó a la respuesta visual y táctil, los gestos, las transiciones y la accesibilidad. La barra usa una entrada y salida breve, que respeta la preferencia de animaciones de Android. Los vínculos tienen acciones para TalkBack y la búsqueda anuncia el contador. Las manijas conservan el punto de agarre y amplían su área táctil. El doble toque centra el zoom horizontal en el punto tocado y el texto libre sigue el desplazamiento del dedo.
 - Referencia https://www.ui-skills.com/skills/emilkowalski/apple-design
+- Se publicó el esquema de Room v2 junto al esquema v1 para comprobar la migración de favoritos y documentar el formato persistido.
