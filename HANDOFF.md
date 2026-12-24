@@ -31,3 +31,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 - Dibujo y Borrador están en la barra del lector. Los trazos se guardan con coordenadas relativas a la página y se adhieren al PDF al mover o ampliar la vista. El PDF exportado conserva el dibujo como una anotación Ink.
 - Deshacer y Rehacer están en las opciones del lector. Agrupan los cambios de cada gesto del borrador y actualizan Room en una transacción cuando el guardado automático está activo.
+- Firma manuscrita permite dibujar en un panel, limpiar los trazos y colocarlos en la página. La firma se exporta como anotación Ink. Los campos AcroForm editables y la exportación de copias anotadas siguen disponibles.

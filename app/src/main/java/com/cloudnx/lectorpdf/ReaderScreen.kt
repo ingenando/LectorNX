@@ -75,7 +75,8 @@ private enum class ReaderAction(val label: String, val icon: ImageVector, val ma
     FREE_TEXT("Texto libre", Icons.Default.Title),
     NIGHT("Noche", Icons.Default.DarkMode),
     DRAW("Dibujo", Icons.Default.Draw),
-    ERASE("Borrador", Icons.Default.AutoFixOff);
+    ERASE("Borrador", Icons.Default.AutoFixOff),
+    SIGN("Firma", Icons.Default.Gesture);
 
     val placesAnnotation: Boolean get() = this == NOTE || this == FREE_TEXT
 }
@@ -109,6 +110,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     var previousReading by rememberSaveable { mutableStateOf(Reading.DAY) }
     var selection by remember { mutableStateOf(emptyList<Selection>()) }
     var selectionMenu by remember { mutableStateOf(false) }
+    var signature by remember { mutableStateOf<List<List<Offset>>?>(null) }
     var entry by remember { mutableStateOf<Entry?>(null) }
     var draft by remember { mutableStateOf<TextDraft?>(null) }
     var lastImagePages by rememberSaveable { mutableStateOf(intArrayOf()) }
@@ -176,6 +178,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     fun clearSelection() {
         selection = emptyList()
         selectionMenu = false
+        signature = null
         tool = null
         markupColor = null
     }
@@ -444,6 +447,10 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         colorPicker != null -> Unit
                         tool == ReaderAction.ERASE -> model.eraseAt(index, listOf(point))
                         tool == ReaderAction.DRAW -> Unit
+                        tool == ReaderAction.SIGN -> {
+                            signature?.let { model.addStroke(index, "signature", placeSignature(it, point, session.info.sizes[index])) }
+                            clearSelection()
+                        }
                         note != null -> entry = Entry(index, point, existing = note, textMode = note.kind == "text")
                         link != null -> openLink(link.target)
                         selection.isNotEmpty() -> selection = emptyList()
@@ -517,6 +524,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                                 else markOrArm(action, prefs.underline.argb)
                             ReaderAction.NOTE, ReaderAction.FREE_TEXT -> placeNoteOrText(action)
                             ReaderAction.NIGHT -> toggleNight()
+                            ReaderAction.SIGN -> {
+                                val wasPlacing = tool == ReaderAction.SIGN
+                                clearSelection()
+                                if (!wasPlacing && session.info.rights.annotate) panel = "signature"
+                                else if (!session.info.rights.annotate) model.notice("El PDF restringe las anotaciones.")
+                            }
                             ReaderAction.DRAW, ReaderAction.ERASE -> {
                                 if (session.info.rights.annotate) {
                                     val next = action.takeUnless { tool == it }
@@ -538,6 +551,13 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             error = "La página debe estar entre 1 y $total.", action = "Ir")
         "share" -> ShareSheet(model, document, session, page, close, lastImagePages) { lastImagePages = it }
         "controls" -> ReaderControls(model, prefs, zoom, { zoom = it }, close)
+        "signature" -> SignaturePad(close) {
+            signature = it
+            tool = ReaderAction.SIGN
+            toolbarVisible = true
+            close()
+            model.notice("Toca la página donde quieres colocar la firma.")
+        }
         "outline" -> ReaderIndex(model, session, page, close) { location -> follow(location); close() }
         "annotatedExport" -> ReaderList("Copia con anotaciones", close) {
             item {
