@@ -48,3 +48,11 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - La guía apple-design se aplicó a la respuesta visual y táctil, los gestos, las transiciones y la accesibilidad. La barra usa una entrada y salida breve, que respeta la preferencia de animaciones de Android. Los vínculos tienen acciones para TalkBack y la búsqueda anuncia el contador. Las manijas conservan el punto de agarre y amplían su área táctil. El doble toque centra el zoom horizontal en el punto tocado y el texto libre sigue el desplazamiento del dedo.
 - Referencia https://www.ui-skills.com/skills/emilkowalski/apple-design
 - Se publicó el esquema de Room v2 junto al esquema v1 para comprobar la migración de favoritos y documentar el formato persistido.
+
+## Pruebas sin emulador
+
+- En JVM se ejecutó la lógica PDFBox del proyecto con archivos de prueba. En el PDF de 1 500 páginas se comprobó el índice, los vínculos internos y web, la búsqueda y la extracción de texto con coordenadas. También se abrieron un PDF de 43 MB y un escaneo sin capa de texto.
+- El PDF con contraseña rechazó una clave incorrecta, aceptó la correcta y conservó sus restricciones de copia y anotación. Tras preparar la copia temporal de lectura, el original seguía cifrado.
+- La división del PDF grande produjo cuatro partes de 400, 400, 400 y 300 páginas. La inversión de páginas conservó el vínculo interno comprobado. El borrado dio una copia de 1 497 páginas y dejó el original en 1 500.
+- Se exportaron subrayado, tachado, nota, dibujo y firma manuscrita. PyMuPDF reconoció las cinco anotaciones y renderizó la página anotada. SQLite conservó una fila con datos de progreso al aplicar la migración de favoritos.
+- En el host, Tesseract reconoció las dos líneas de la imagen escaneada. Esa prueba valida el archivo de prueba. La inferencia con ML Kit, las vistas y gestos, PdfRenderer, el flujo completo de formularios, la compresión de imágenes y la impresión quedan pendientes de comprobar en Android. Se respetó la indicación de trabajar sin emulador.
