@@ -88,6 +88,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val columns = if (prefs.twoPagesLandscape && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 2 else 1
     val search by model.search.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
+    val history by model.annotationHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -334,6 +335,10 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         }
                         DropdownMenuItem(text = { Text("Índice y miniaturas") },
                             onClick = { close(); panel = "outline" }, leadingIcon = { Icon(Icons.Default.List, null) })
+                        DropdownMenuItem(text = { Text("Deshacer anotación") }, enabled = history.canUndo,
+                            onClick = { close(); model.undoAnnotation() }, leadingIcon = { Icon(Icons.Default.Undo, null) })
+                        DropdownMenuItem(text = { Text("Rehacer anotación") }, enabled = history.canRedo,
+                            onClick = { close(); model.redoAnnotation() }, leadingIcon = { Icon(Icons.Default.Redo, null) })
                         DropdownMenuItem(text = { Text("Anotaciones") }, onClick = { close(); panel = "notes" },
                             leadingIcon = { Icon(Icons.Default.StickyNote2, null) })
                         if (session.info.rights.fill && session.info.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Modo formulario") },

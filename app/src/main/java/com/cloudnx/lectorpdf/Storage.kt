@@ -65,6 +65,15 @@ interface LibraryDao {
     @Query("SELECT * FROM annotations WHERE uri = :uri ORDER BY page, rowid") fun annotations(uri: String): Flow<List<Annotation>>
     @Upsert suspend fun annotate(annotation: Annotation)
     @Query("DELETE FROM annotations WHERE id = :id") suspend fun deleteAnnotation(id: String)
+    @Upsert suspend fun putAnnotations(values: List<Annotation>)
+    @Query("DELETE FROM annotations WHERE id IN (:ids)") suspend fun deleteAnnotations(ids: List<String>)
+
+    @Transaction
+    suspend fun applyAnnotations(removed: List<String>, changed: List<Annotation>) {
+        // Keep SQLite's bind parameters bounded for a selection spanning many pages.
+        for (chunk in removed.chunked(500)) deleteAnnotations(chunk)
+        if (changed.isNotEmpty()) putAnnotations(changed)
+    }
 }
 
 internal val addFavorites = object : Migration(1, 2) {

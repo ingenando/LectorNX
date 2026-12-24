@@ -84,7 +84,7 @@ private fun Reading.filter(): ColorFilter? = when (this) {
 }
 
 @Composable
-fun PageViewport(
+internal fun PageViewport(
     model: LectorViewModel, session: ReaderSession, single: Boolean, columns: Int, restore: Progress,
     reading: Reading, zoom: Float, horizontal: Float,
     target: PageJump?, notes: Map<Int, List<Annotation>>, search: Map<Int, List<Selection>>,

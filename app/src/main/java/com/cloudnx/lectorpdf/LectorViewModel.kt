@@ -33,6 +33,12 @@ data class ToolState(
     val images: List<Source> = emptyList()
 )
 data class Notice(val message: String, val image: Uri? = null)
+data class AnnotationHistoryState(val canUndo: Boolean = false, val canRedo: Boolean = false)
+private data class AnnotationEdit(val before: List<Annotation>, val after: List<Annotation>)
+private class AnnotationHistory {
+    val undo = ArrayDeque<AnnotationEdit>()
+    val redo = ArrayDeque<AnnotationEdit>()
+}
 data class PdfPasswordRequest(val uri: Uri, val flags: Int, val rejected: Boolean)
 data class SearchState(val query: String = "", val results: List<Selection> = emptyList(), val running: Boolean = false)
 
@@ -48,6 +54,9 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val search = MutableStateFlow(SearchState())
     val cache = MutableStateFlow(0L)
     val passwordRequest = MutableStateFlow<PdfPasswordRequest?>(null)
+    val annotationHistory = MutableStateFlow(AnnotationHistoryState())
+    private val histories = mutableMapOf<String, AnnotationHistory>()
+    private val pendingNotes = mutableMapOf<String, MutableMap<String, Annotation?>>()
     private val noticeQueue = Channel<Notice>(Channel.UNLIMITED)
     val notices = noticeQueue.receiveAsFlow()
     private var readerObserver: Job? = null
@@ -100,6 +109,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             pageText.evictAll()
             reader.value?.session?.source?.let(repository::release)
             reader.value = null
+            annotationHistory.value = AnnotationHistoryState()
             search.value = SearchState()
         }
         if (screen.value == Screen.TOOLS) {
@@ -139,6 +149,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         val initial = ReaderData(restored, form = repository.readForm(restored.document),
             annotations = draftAnnotations(restored.document.uri))
         reader.value = initial
+        reportHistory(restored.document.uri)
         search.value = SearchState()
         navigate(Screen.READER)
         readerObserver = viewModelScope.launch {
@@ -147,7 +158,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
                 .collect { (notes, bookmarks) ->
                     reader.update { current ->
                         if (current?.session?.document?.uri == id) {
-                            current.copy(annotations = (notes + draftAnnotations(id)).distinctBy(Annotation::id),
+                            current.copy(annotations = visibleAnnotations(id, notes),
                                 bookmarks = bookmarks.map(Bookmark::page).toSet())
                         } else current
                     }
@@ -243,21 +254,98 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeAnnotation(value: Annotation) {
         val current = reader.value ?: return
-        val key = current.session.document.uri
-        if (!value.auto) drafts.getOrPut(key, ::linkedMapOf)[value.id] = value
-        reader.update {
-            it?.copy(annotations = it.annotations.filterNot { note -> note.id == value.id } + value)
-        }
-        if (value.auto) viewModelScope.launch { repository.dao.annotate(value) }
+        if (current.session.document.uri != value.uri || !current.session.info.rights.annotate) return
+        recordEdit(listOfNotNull(current.annotations.find { it.id == value.id }), listOf(value))
     }
+
     fun removeAnnotation(value: Annotation) = removeAnnotations(listOf(value))
 
     private fun removeAnnotations(values: List<Annotation>) {
-        if (values.isEmpty()) return
-        for (value in values) drafts[value.uri]?.remove(value.id)
+        val current = reader.value ?: return
+        if (!current.session.info.rights.annotate) return
         val ids = values.map(Annotation::id).toSet()
-        reader.update { current -> current?.copy(annotations = current.annotations.filterNot { it.id in ids }) }
-        viewModelScope.launch { for (value in values) if (value.auto) repository.dao.deleteAnnotation(value.id) }
+        recordEdit(current.annotations.filter { it.id in ids }, emptyList())
+    }
+
+    private fun recordEdit(before: List<Annotation>, after: List<Annotation>) {
+        if (before == after) return
+        val id = reader.value?.session?.document?.uri ?: return
+        val history = histories.getOrPut(id, ::AnnotationHistory)
+        history.undo.addLast(AnnotationEdit(before, after))
+        if (history.undo.size > 80) history.undo.removeFirst()
+        history.redo.clear()
+        applyEdit(id, before, after)
+        reportHistory(id)
+    }
+
+    fun undoAnnotation() {
+        val id = reader.value?.session?.document?.uri ?: return
+        val history = histories[id] ?: return
+        val edit = history.undo.removeLastOrNull() ?: return
+        history.redo.addLast(edit)
+        applyEdit(id, edit.after, edit.before)
+        reportHistory(id)
+    }
+
+    fun redoAnnotation() {
+        val id = reader.value?.session?.document?.uri ?: return
+        val history = histories[id] ?: return
+        val edit = history.redo.removeLastOrNull() ?: return
+        history.undo.addLast(edit)
+        applyEdit(id, edit.before, edit.after)
+        reportHistory(id)
+    }
+
+    private fun reportHistory(id: String) {
+        val history = histories[id]
+        annotationHistory.value = AnnotationHistoryState(
+            history?.undo?.isNotEmpty() == true, history?.redo?.isNotEmpty() == true
+        )
+    }
+
+    private fun visibleAnnotations(id: String, saved: List<Annotation>): List<Annotation> {
+        val stored = saved.associateByTo(linkedMapOf(), Annotation::id)
+        pendingNotes[id]?.let { pending ->
+            pending.entries.removeAll { (key, value) -> stored[key] == value }
+            for ((key, value) in pending) {
+                if (value == null) stored.remove(key) else stored[key] = value
+            }
+            if (pending.isEmpty()) pendingNotes.remove(id)
+        }
+        for (draft in draftAnnotations(id)) stored[draft.id] = draft
+        return stored.values.sortedBy(Annotation::page)
+    }
+
+    private fun applyEdit(id: String, before: List<Annotation>, after: List<Annotation>) {
+        val keys = (before + after).map(Annotation::id).toSet()
+        val current = reader.value ?: return
+        val changed = after.filter(Annotation::auto)
+        val changedIds = changed.map(Annotation::id).toSet()
+        val removed = current.annotations.filter { it.auto && it.id in keys && it.id !in changedIds }.map(Annotation::id)
+        val local = drafts.getOrPut(id, ::linkedMapOf)
+        for (key in keys) local.remove(key)
+        for (value in after.filterNot(Annotation::auto)) local[value.id] = value
+        if (local.isEmpty()) drafts.remove(id)
+        reader.update { value ->
+            value?.copy(annotations = (value.annotations.filterNot { it.id in keys } + after).sortedBy(Annotation::page))
+        }
+        if (removed.isEmpty() && changed.isEmpty()) return
+        val pending = pendingNotes.getOrPut(id, ::linkedMapOf)
+        for (key in removed) pending[key] = null
+        for (value in changed) pending[value.id] = value
+        viewModelScope.launch {
+            try { repository.dao.applyAnnotations(removed, changed) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                pendingNotes[id]?.keys?.removeAll(keys)
+                val saved = repository.dao.annotations(id).first()
+                reader.update { value ->
+                    if (value?.session?.document?.uri == id) value.copy(annotations = visibleAnnotations(id, saved))
+                    else value
+                }
+                notice(pdfError(failure))
+            }
+        }
     }
 
     fun changeField(name: String, values: List<String>) {
