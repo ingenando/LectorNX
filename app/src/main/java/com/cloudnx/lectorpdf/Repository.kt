@@ -33,6 +33,7 @@ enum class ToolMode(val label: String, val filename: String) {
     MERGE("Unir PDF", "PDF unidos.pdf"),
     EXTRACT("Extraer páginas", "Páginas extraídas.pdf"),
     ROTATE("Rotar páginas", "PDF rotado.pdf"),
+    REORDER("Reordenar páginas", "PDF reordenado.pdf"),
     SPLIT("Dividir PDF", "PDF dividido.zip"),
     PDF_TO_IMAGE("PDF a imagen", ""),
     IMAGE_TO_PDF("Imagen a PDF", "Imágenes convertidas.pdf")
@@ -266,13 +267,13 @@ class PdfRepository(private val app: Application) {
         out.use { result -> file.inputStream().use { it.copyTo(result) } }
     }
 
-    suspend fun executeTool(files: List<ToolFile>, destination: Uri, selection: Set<Int>, rotations: Map<Int, Int>, mode: ToolMode) =
+    suspend fun executeTool(files: List<ToolFile>, destination: Uri, selection: Set<Int>, rotations: Map<Int, Int>, order: List<Int>, mode: ToolMode) =
         withContext(Dispatchers.IO) {
             require(files.none { sameDocument(destination, it.source.uri) }) { "Elige un archivo nuevo para conservar el PDF original." }
             transient.mkdirs()
             val temp = File.createTempFile("resultado-", ".pdf", transient)
             try {
-                val count = PdfEngine.tools(files.map { it.source.file }, temp, selection, rotations, mode)
+                val count = PdfEngine.tools(files.map { it.source.file }, temp, selection, rotations, order, mode)
                 write(temp, destination)
                 count
             } finally { temp.delete() }

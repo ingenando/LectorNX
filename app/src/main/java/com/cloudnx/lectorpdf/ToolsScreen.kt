@@ -34,6 +34,7 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.MERGE -> Icons.Default.MergeType
     ToolMode.EXTRACT -> Icons.Default.CallSplit
     ToolMode.ROTATE -> Icons.Default.RotateRight
+    ToolMode.REORDER -> Icons.Default.Reorder
     ToolMode.SPLIT -> Icons.Default.ContentCut
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
     ToolMode.IMAGE_TO_PDF -> Icons.Default.PictureAsPdf
@@ -48,6 +49,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
                 ToolMode.MERGE -> "Combina documentos en el orden que elijas."
                 ToolMode.EXTRACT -> "Crea un PDF con las páginas seleccionadas."
                 ToolMode.ROTATE -> "Cambia la orientación de una o varias páginas."
+                ToolMode.REORDER -> "Cambia el orden de las páginas con las flechas."
                 ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
                 ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
                 ToolMode.IMAGE_TO_PDF -> "Crea un PDF con una imagen por página."
@@ -108,6 +110,7 @@ fun ToolsScreen(model: LectorViewModel) {
                 ToolMode.MERGE -> state.files.size >= 2
                 ToolMode.EXTRACT -> state.selected.isNotEmpty()
                 ToolMode.ROTATE -> state.rotations.isNotEmpty()
+                ToolMode.REORDER -> state.order.withIndex().any { (index, page) -> page != index }
                 else -> false
             }
             val outputPages = if (mode == ToolMode.EXTRACT) state.selected.size else pages
@@ -132,6 +135,25 @@ fun ToolsScreen(model: LectorViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(state.files, key = { _, file -> file.source.uri }) { index, file ->
                         MergeRow(model, file, index, state.files.size)
+                    }
+                }
+            } else if (mode == ToolMode.REORDER) {
+                val input = state.files.single()
+                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(state.order, key = { _, page -> page }) { index, page ->
+                        SectionCard {
+                            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Thumbnail(input.source.file.path to page, Modifier.width(44.dp).height(54.dp)) { model.repository.toolThumb(input, page) }
+                                Text("Página ${page + 1}", Modifier.weight(1f))
+                                IconButton(onClick = { model.moveToolPage(index, index - 1) }, enabled = index > 0) {
+                                    Icon(Icons.Default.KeyboardArrowUp, "Mover página ${page + 1} arriba")
+                                }
+                                IconButton(onClick = { model.moveToolPage(index, index + 1) }, enabled = index < state.order.lastIndex) {
+                                    Icon(Icons.Default.KeyboardArrowDown, "Mover página ${page + 1} abajo")
+                                }
+                            }
+                        }
                     }
                 }
             } else {

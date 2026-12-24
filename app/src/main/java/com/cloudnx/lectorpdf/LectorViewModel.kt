@@ -30,7 +30,8 @@ data class ToolState(
     val files: List<ToolFile> = emptyList(),
     val selected: Set<Int> = emptySet(),
     val rotations: Map<Int, Int> = emptyMap(),
-    val images: List<Source> = emptyList()
+    val images: List<Source> = emptyList(),
+    val order: List<Int> = emptyList()
 )
 data class Notice(val message: String, val image: Uri? = null)
 data class AnnotationHistoryState(val canUndo: Boolean = false, val canRedo: Boolean = false)
@@ -421,7 +422,8 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             catch (error: Exception) { notice(pdfError(error)) }
         }
         val initial = if (mode == ToolMode.PDF_TO_IMAGE) results.firstOrNull()?.sizes?.indices?.toSet().orEmpty() else emptySet()
-        tool.value = current.copy(files = results, selected = initial, rotations = emptyMap())
+        val order = if (mode == ToolMode.REORDER) results.singleOrNull()?.sizes?.indices?.toList().orEmpty() else emptyList()
+        tool.value = current.copy(files = results, selected = initial, rotations = emptyMap(), order = order)
     }
     fun imageInputs(uris: List<Uri>, flags: Int) = action("Abriendo imágenes…") {
         val current = tool.value
@@ -460,6 +462,13 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         send(repository.shareImagesAsPdf(tool.value.images))
     }
 
+    fun moveToolPage(from: Int, to: Int) {
+        tool.update { state ->
+            if (from !in state.order.indices || to !in state.order.indices || from == to) state
+            else state.copy(order = state.order.toMutableList().apply { add(to, removeAt(from)) })
+        }
+    }
+
     fun moveToolFile(from: Int, to: Int) {
         tool.update { state ->
             if (from !in state.files.indices || to !in state.files.indices || from == to) state
@@ -495,7 +504,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             notice("PDF guardado · ${current.images.size} páginas")
             return@action
         }
-        val pages = repository.executeTool(current.files, destination, current.selected, current.rotations, mode)
+        val pages = repository.executeTool(current.files, destination, current.selected, current.rotations, current.order, mode)
         notice(if (pages == 1) "PDF guardado · 1 página" else "PDF guardado · $pages páginas")
     }
 

@@ -466,7 +466,7 @@ object PdfEngine {
         }
     }
 
-    suspend fun tools(files: List<File>, output: File, selected: Set<Int>, rotations: Map<Int, Int>, mode: ToolMode): Int {
+    suspend fun tools(files: List<File>, output: File, selected: Set<Int>, rotations: Map<Int, Int>, order: List<Int>, mode: ToolMode): Int {
         if (mode == ToolMode.MERGE) {
             require(files.size >= 2) { "Elige al menos dos PDF." }
             val merger = PDFMergerUtility()
@@ -492,6 +492,7 @@ object PdfEngine {
                     extracted.numberOfPages
                 }
             } else {
+                if (mode == ToolMode.REORDER) PdfPages.reorder(pdf, order)
                 for ((page, amount) in rotations) {
                     val target = pdf.getPage(page)
                     target.rotation = Math.floorMod(target.rotation + amount, 360)

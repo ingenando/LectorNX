@@ -26,6 +26,20 @@ internal object PdfPages {
         }
     }
 
+    fun reorder(document: PDDocument, order: List<Int>) {
+        val pages = document.pages.toList()
+        require(order.size == pages.size && order.toSet() == pages.indices.toSet()) { "El orden debe incluir cada página una sola vez." }
+        require(document.currentAccessPermission.canAssembleDocument()) { "El PDF restringe cambiar sus páginas." }
+        for (page in pages) {
+            page.mediaBox = page.mediaBox
+            page.cropBox = page.cropBox
+            page.resources = page.resources
+            page.rotation = page.rotation
+        }
+        for (index in pages.indices.reversed()) document.removePage(index)
+        for (index in order) document.addPage(pages[index])
+    }
+
     suspend fun split(source: PDDocument, output: File, pagesPerPart: Int): Int {
         val pageCount = source.numberOfPages
         require(pagesPerPart in 1 until pageCount) { "Usa una cantidad de páginas menor al total del PDF." }
