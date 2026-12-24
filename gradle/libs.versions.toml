@@ -10,6 +10,7 @@ core = "1.17.0"
 room = "2.8.5"
 datastore = "1.2.1"
 pdfbox = "2.0.27.0"
+ocr = "16.0.1"
 
 [libraries]
 material = { module = "androidx.compose.material3:material3", version.ref = "material" }
@@ -22,6 +23,7 @@ room = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 datastore = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 pdfbox = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfbox" }
+ocr = { module = "com.google.mlkit:text-recognition", version.ref = "ocr" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

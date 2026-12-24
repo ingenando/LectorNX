@@ -37,6 +37,7 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.DELETE -> Icons.Default.DeleteOutline
     ToolMode.REORDER -> Icons.Default.Reorder
     ToolMode.SPLIT -> Icons.Default.ContentCut
+    ToolMode.OCR -> Icons.Default.DocumentScanner
     ToolMode.PRINT -> Icons.Default.Print
     ToolMode.COMPRESS -> Icons.Default.Compress
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
@@ -55,6 +56,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
                 ToolMode.DELETE -> "Quita páginas seleccionadas de una copia."
                 ToolMode.REORDER -> "Cambia el orden de las páginas con las flechas."
                 ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
+                ToolMode.OCR -> "Añade texto seleccionable a páginas escaneadas. Funciona sin conexión."
                 ToolMode.PRINT -> "Envía el documento al servicio de impresión de Android."
                 ToolMode.COMPRESS -> "Reduce imágenes en una copia y conserva el texto."
                 ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
@@ -121,7 +123,7 @@ fun ToolsScreen(model: LectorViewModel) {
             val pages = state.files.sumOf { it.sizes.size }
             val ready = when (mode) {
                 ToolMode.MERGE -> state.files.size >= 2
-                ToolMode.EXTRACT -> state.selected.isNotEmpty()
+                ToolMode.EXTRACT, ToolMode.OCR -> state.selected.isNotEmpty()
                 ToolMode.ROTATE -> state.rotations.isNotEmpty()
                 ToolMode.DELETE -> state.selected.isNotEmpty() && state.selected.size < pages
                 ToolMode.REORDER -> state.order.withIndex().any { (index, page) -> page != index }
@@ -183,7 +185,7 @@ fun ToolsScreen(model: LectorViewModel) {
                     AssistChip(onClick = { model.selectPages((0 until pages).toSet()) }, label = { Text("Todas") },
                         leadingIcon = { Icon(Icons.Default.SelectAll, null, Modifier.size(17.dp)) })
                     AssistChip(onClick = { model.selectPages(emptySet()) }, label = { Text("Ninguna") })
-                    if (mode == ToolMode.EXTRACT || mode == ToolMode.DELETE) AssistChip(onClick = { range = true }, label = { Text("Introducir rango") },
+                    if (mode in setOf(ToolMode.EXTRACT, ToolMode.DELETE, ToolMode.OCR)) AssistChip(onClick = { range = true }, label = { Text("Introducir rango") },
                         leadingIcon = { Icon(Icons.Default.Numbers, null, Modifier.size(17.dp)) })
                 }
                 if (mode == ToolMode.ROTATE) {
@@ -231,7 +233,7 @@ fun ToolsScreen(model: LectorViewModel) {
                     Button(onClick = { create.launch(mode.filename) }, enabled = ready) {
                         Icon(Icons.Default.SaveAlt, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text("Guardar PDF")
+                        Text(if (mode == ToolMode.OCR) "Reconocer y guardar" else "Guardar PDF")
                     }
                 }
             }

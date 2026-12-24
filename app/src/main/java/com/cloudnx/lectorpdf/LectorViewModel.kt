@@ -421,7 +421,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { notice(pdfError(error)) }
         }
-        val initial = if (mode == ToolMode.PDF_TO_IMAGE) results.firstOrNull()?.sizes?.indices?.toSet().orEmpty() else emptySet()
+        val initial = if (mode == ToolMode.PDF_TO_IMAGE || mode == ToolMode.OCR) results.firstOrNull()?.sizes?.indices?.toSet().orEmpty() else emptySet()
         val order = if (mode == ToolMode.REORDER) results.singleOrNull()?.sizes?.indices?.toList().orEmpty() else emptyList()
         tool.value = current.copy(files = results, selected = initial, rotations = emptyMap(), order = order)
     }
@@ -514,6 +514,18 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         if (mode == ToolMode.IMAGE_TO_PDF) {
             repository.convertImagesToPdf(current.images, destination)
             notice("PDF guardado · ${current.images.size} páginas")
+            return@action
+        }
+        if (mode == ToolMode.OCR) {
+            val input = current.files.singleOrNull() ?: return@action
+            val count = repository.recognizePdf(input, destination, current.selected) { page, total ->
+                busy.value = "Reconociendo texto · $page de $total"
+            }
+            notice(when (count) {
+                0 -> "Copia guardada · no se añadió texto"
+                1 -> "Texto añadido a 1 página"
+                else -> "Texto añadido a $count páginas"
+            })
             return@action
         }
         if (mode == ToolMode.COMPRESS) {

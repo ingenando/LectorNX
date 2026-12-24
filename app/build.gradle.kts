@@ -53,4 +53,5 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.datastore)
     implementation(libs.pdfbox)
+    implementation(libs.ocr)
 }

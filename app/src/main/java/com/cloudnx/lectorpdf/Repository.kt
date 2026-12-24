@@ -36,6 +36,7 @@ enum class ToolMode(val label: String, val filename: String) {
     DELETE("Borrar páginas", "PDF sin páginas seleccionadas.pdf"),
     REORDER("Reordenar páginas", "PDF reordenado.pdf"),
     SPLIT("Dividir PDF", "PDF dividido.zip"),
+    OCR("Reconocer texto (OCR)", "PDF con texto reconocido.pdf"),
     PRINT("Imprimir", ""),
     COMPRESS("Comprimir PDF", "PDF comprimido.pdf"),
     PDF_TO_IMAGE("PDF a imagen", ""),
@@ -281,6 +282,19 @@ class PdfRepository(private val app: Application) {
                 count
             } finally { temp.delete() }
         }
+
+    internal suspend fun recognizePdf(
+        input: ToolFile, destination: Uri, selected: Set<Int>, progress: (Int, Int) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }
+        transient.mkdirs()
+        val temp = File.createTempFile("reconocido-", ".pdf", transient)
+        try {
+            val pages = PdfOcr.recognize(input.source.file, temp, selected, app.assets, progress)
+            write(temp, destination)
+            pages
+        } finally { temp.delete() }
+    }
 
     internal suspend fun printable(
         source: Source, count: Int, rights: PdfRights? = null, document: String? = null,

@@ -186,7 +186,7 @@ object PdfEngine {
             (field as? PDTextField)?.maxLen ?: 0)
     }
 
-    private inline fun <T> withPage(file: File, index: Int, block: (PdfRenderer.Page) -> T): T {
+    private inline fun <T> withRenderer(file: File, block: (PdfRenderer) -> T): T {
         val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         val renderer = try {
             PdfRenderer(descriptor)
@@ -196,9 +196,25 @@ object PdfEngine {
         }
         return renderer.use {
             require(renderer.pageCount > 0) { "El PDF no contiene páginas." }
-            renderer.openPage(index).use(block)
+            block(renderer)
         }
     }
+
+    private inline fun <T> withPage(file: File, index: Int, block: (PdfRenderer.Page) -> T): T =
+        withRenderer(file) { it.openPage(index).use(block) }
+
+    internal suspend fun renderForOcr(file: File, pages: List<Int>, read: suspend (Int, Int, Bitmap) -> Unit) =
+        withRenderer(file) { renderer ->
+            for ((index, pageIndex) in pages.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val bitmap = renderer.openPage(pageIndex).use { page ->
+                    val scale = minOf(2200f / maxOf(page.width, page.height), 3.25f)
+                    renderBitmap(page, (page.width * scale).roundToInt().coerceAtLeast(1),
+                        (page.height * scale).roundToInt().coerceAtLeast(1), null, false)
+                }
+                try { read(index, pageIndex, bitmap) } finally { bitmap.recycle() }
+            }
+        }
 
     fun render(file: File, index: Int, width: Int, exportDpi: Int? = null): Bitmap = withPage(file, index) { page ->
         val ratio = page.width.toFloat() / page.height
@@ -245,7 +261,7 @@ object PdfEngine {
             else -> PointF(x / crop.width, 1f - y / crop.height)
         }
     }
-    private fun pdfPoint(page: PDPage, x: Float, y: Float): PointF {
+    internal fun pdfPoint(page: PDPage, x: Float, y: Float): PointF {
         val crop = page.cropBox
         val local = when (rotation(page)) {
             90 -> PointF(y * crop.width, x * crop.height)

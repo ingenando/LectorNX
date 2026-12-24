@@ -41,3 +41,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - La configuración Gradle activa la generación de recursos requerida por el nombre separado de la variante QA.
 - Comprimir PDF optimiza imágenes opacas grandes y conserva el texto, los recursos vectoriales y la transparencia. Si el resultado no reduce el tamaño, entrega una copia con los mismos bytes del original.
 - Imprimir abre el servicio de Android desde Herramientas o el lector. Admite rangos y conserva los cambios del lector cuando el PDF autoriza exportarlos. Los archivos de impresión se preparan en caché.
+- Reconocer texto (OCR) usa un modelo latino de ML Kit incluido en el APK. Añade una capa de texto invisible y seleccionable a las páginas elegidas sin texto previo. El escaneo se conserva. Deja intactas las páginas con una capa de texto y mantiene el PDF original.
