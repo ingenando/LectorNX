@@ -13,3 +13,7 @@ Base restaurada del ZIP verificado de Lector NX 1.1. El lector conserva Jetpack 
 | Diseño | Tema y componentes existentes de la app | Gestos, respuesta, animación y accesibilidad según la guía solicitada |
 
 El APK de entrega se instala como una app aparte. La validación y el estado de cada bloque se registran a continuación.
+
+## Bloque 1
+
+- La selección conserva sus manijas y abre un menú con Copiar, Seleccionar todo, Subrayar, Buscar y Compartir texto. El menú queda accesible desde las opciones del lector después de mover una manija.

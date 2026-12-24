@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -101,6 +102,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     var markupColor by rememberSaveable { mutableStateOf<Int?>(null) }
     var previousReading by rememberSaveable { mutableStateOf(Reading.DAY) }
     var selection by remember { mutableStateOf(emptyList<Selection>()) }
+    var selectionMenu by remember { mutableStateOf(false) }
     var entry by remember { mutableStateOf<Entry?>(null) }
     var draft by remember { mutableStateOf<TextDraft?>(null) }
     var lastImagePages by rememberSaveable { mutableStateOf(intArrayOf()) }
@@ -155,6 +157,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     }
     fun clearSelection() {
         selection = emptyList()
+        selectionMenu = false
         tool = null
         markupColor = null
     }
@@ -169,6 +172,42 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             tool = action
             markupColor = color
             model.notice("Mantén pulsado el texto y arrastra para seleccionarlo.")
+        }
+    }
+    fun selectDocument() {
+        clearSelection()
+        colorPicker = null
+        model.selectAll {
+            selection = it
+            bars = true
+            toolbarVisible = true
+        }
+    }
+    fun selectionText() = selection.joinToString("\n\n", transform = Selection::text)
+    fun copySelection() {
+        try {
+            clipboard.setText(AnnotatedString(selectionText()))
+            clearSelection()
+            model.notice("Texto copiado.")
+        } catch (_: RuntimeException) {
+            model.notice("No se pudo copiar tanto texto de una vez. Selecciona un fragmento más corto.")
+        }
+    }
+    fun findSelection() {
+        val query = selectionText().trim().take(240).trim()
+        clearSelection()
+        searching = true
+        model.search(query)
+    }
+    fun shareSelection() {
+        val text = selectionText()
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
+            context.startActivity(Intent.createChooser(intent, "Compartir texto"))
+        } catch (_: ActivityNotFoundException) {
+            model.notice("No hay una aplicación disponible para compartir.")
+        } catch (_: RuntimeException) {
+            model.notice("Selecciona un fragmento más corto para compartirlo.")
         }
     }
     fun placeNoteOrText(action: ReaderAction) {
@@ -257,27 +296,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         DropdownMenuItem(text = { Text("Marcadores") }, leadingIcon = { Icon(Icons.Default.Bookmarks, null) },
                             onClick = { close(); panel = "bookmarks" })
                         if (selection.isNotEmpty()) {
-                            DropdownMenuItem(text = { Text("Copiar") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
-                                onClick = {
-                                    close()
-                                    val text = selection.joinToString("\n\n") { it.text }
-                                    try {
-                                        clipboard.setText(AnnotatedString(text))
-                                        clearSelection()
-                                        model.notice("Texto copiado.")
-                                    } catch (_: RuntimeException) {
-                                        model.notice("No se pudo copiar tanto texto de una vez. Selecciona un fragmento más corto.")
-                                    }
-                                })
+                            DropdownMenuItem(text = { Text("Acciones de selección") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                onClick = { close(); selectionMenu = true })
+                        } else {
+                            DropdownMenuItem(text = { Text("Seleccionar todo") }, leadingIcon = { Icon(Icons.Default.SelectAll, null) },
+                                onClick = { close(); selectDocument() })
                         }
-                        DropdownMenuItem(text = { Text("Seleccionar todo") }, leadingIcon = { Icon(Icons.Default.SelectAll, null) },
-                            onClick = {
-                                close()
-                                tool = null
-                                markupColor = null
-                                colorPicker = null
-                                model.selectAll { selection = it; bars = true; toolbarVisible = true }
-                            })
                         DropdownMenuItem(text = { Text("Ir a una página") }, onClick = { close(); panel = "jump" },
                             leadingIcon = { Icon(Icons.Default.Numbers, null) })
                         if (prefs.single) {
@@ -354,9 +378,11 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         val kind = tool?.markup
                         val color = markupColor
                         if (kind != null && color != null) mark(kind, color)
+                        else selectionMenu = true
                     }
                 },
                 onAdjustSelection = { changed ->
+                    selectionMenu = false
                     selection = selection.map { if (it.page == changed.page) changed else it }
                 },
                 onReveal = { toolbarVisible = true; bars = true },
@@ -385,6 +411,21 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     }
                 }
             )
+            if (selection.isNotEmpty()) {
+                Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    FilledTonalIconButton(onClick = { selectionMenu = true }) {
+                        Icon(Icons.Default.MoreHoriz, "Acciones de selección")
+                    }
+                    DropdownMenu(selectionMenu, { selectionMenu = false }, properties = PopupProperties(focusable = false)) {
+                        fun close(action: () -> Unit) { selectionMenu = false; action() }
+                        DropdownMenuItem({ Text("Copiar") }, { close(::copySelection) })
+                        DropdownMenuItem({ Text("Seleccionar todo") }, { close(::selectDocument) })
+                        DropdownMenuItem({ Text("Subrayar") }, { close { mark("underline", prefs.underline.argb) } })
+                        DropdownMenuItem({ Text("Buscar") }, { close(::findSelection) })
+                        DropdownMenuItem({ Text("Compartir texto") }, { close(::shareSelection) })
+                    }
+                }
+            }
             if (prefs.indicator && !showBars) Surface(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp), shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .93f)
