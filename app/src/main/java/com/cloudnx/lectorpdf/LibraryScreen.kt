@@ -39,6 +39,7 @@ fun LibraryScreen(model: LectorViewModel) {
     var rename by remember { mutableStateOf<Document?>(null) }
     var details by remember { mutableStateOf<Document?>(null) }
     var share by remember { mutableStateOf<Document?>(null) }
+    var options by remember { mutableStateOf<Document?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
@@ -50,7 +51,7 @@ fun LibraryScreen(model: LectorViewModel) {
     val recent = visible.filter(Document::recent)
     val sorted = if (alphabetic) visible.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, Document::name)) else visible
 
-    val continueDocument = recent.firstOrNull() ?: sorted.firstOrNull()
+    val continueDocument = (recent.firstOrNull() ?: sorted.firstOrNull())?.takeUnless { it.pages <= 1 || it.page >= it.pages - 1 }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 28.dp),
@@ -58,21 +59,10 @@ fun LibraryScreen(model: LectorViewModel) {
     ) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Lector ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("NX", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.weight(1f))
-                Box {
-                    RoundAction(Icons.Default.MoreHoriz, "Menú de biblioteca", { menu = true })
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text("Ordenar por reciente") }, leadingIcon = { Icon(Icons.Default.Schedule, null) },
-                            onClick = { menu = false; alphabetic = false })
-                        DropdownMenuItem(text = { Text("Ordenar por nombre") }, leadingIcon = { Icon(Icons.Default.SortByAlpha, null) },
-                            onClick = { menu = false; alphabetic = true })
-                    }
-                }
+                RoundAction(Icons.Default.MoreHoriz, "Menú de biblioteca", { menu = true })
             }
-            Text("Tu biblioteca", Modifier.padding(top = 26.dp), style = MaterialTheme.typography.displaySmall,
+            Text("Tu biblioteca", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold)
             Text("Continúa justo donde ibas.", Modifier.padding(top = 6.dp, bottom = 22.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
@@ -90,6 +80,14 @@ fun LibraryScreen(model: LectorViewModel) {
                 FilterChip(onlyFavorites, { onlyFavorites = !onlyFavorites }, { Text("Favoritos") },
                     Modifier.padding(top = 12.dp),
                     leadingIcon = { Icon(if (onlyFavorites) Icons.Default.Star else Icons.Default.StarBorder, null) })
+            }
+            Text("¿Qué deseas hacer?", Modifier.padding(top = 28.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                QuickAction(Icons.Default.FolderOpen, "Abrir PDF", Modifier.weight(1f), openPicker)
+                QuickAction(Icons.Default.Star, "Favoritos", Modifier.weight(1f)) { onlyFavorites = true }
+                QuickAction(Icons.Default.Schedule, "Recientes", Modifier.weight(1f)) { onlyFavorites = false; alphabetic = false }
+                QuickAction(Icons.Default.SortByAlpha, "Por nombre", Modifier.weight(1f)) { onlyFavorites = false; alphabetic = true }
             }
         }
         if (!onlyFavorites && query.isBlank() && continueDocument != null) {
@@ -128,7 +126,7 @@ fun LibraryScreen(model: LectorViewModel) {
                 }
             }
             items(sorted, key = { it.uri }) { document ->
-                DocumentRow(document, model, { rename = document }, { details = document }, { share = document })
+                DocumentRow(document, model) { options = document }
             }
         } else if (query.isNotBlank() || onlyFavorites && documents.isNotEmpty()) {
             item { Text(if (query.isNotBlank()) "No se encontraron PDF con ese nombre." else "Todavía no tienes PDF favoritos.",
@@ -136,6 +134,24 @@ fun LibraryScreen(model: LectorViewModel) {
         }
     }
 
+    if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
+        Text("Biblioteca", Modifier.padding(start = 22.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        ActionRow(Icons.Default.Schedule, "Ordenar por reciente") { menu = false; alphabetic = false }
+        ActionRow(Icons.Default.SortByAlpha, "Ordenar por nombre") { menu = false; alphabetic = true }
+        Spacer(Modifier.height(22.dp))
+    }
+    options?.let { document ->
+        ModalBottomSheet(onDismissRequest = { options = null }) {
+            Text(document.name, Modifier.padding(start = 22.dp, end = 22.dp, bottom = 8.dp), maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            ActionRow(Icons.Default.FolderOpen, "Abrir") { options = null; model.open(android.net.Uri.parse(document.uri)) }
+            ActionRow(Icons.Default.Share, "Compartir") { options = null; share = document }
+            ActionRow(Icons.Default.Edit, "Renombrar en la app") { options = null; rename = document }
+            ActionRow(Icons.Default.Info, "Ver detalles") { options = null; details = document }
+            if (document.recent) ActionRow(Icons.Default.RemoveCircleOutline, "Quitar de recientes") { options = null; model.hide(document) }
+            Spacer(Modifier.height(22.dp))
+        }
+    }
     rename?.let { document ->
         InputDialog("Renombrar en la biblioteca", "Nombre visible", document.name, { rename = null },
             { model.rename(document, it) }, valid = { it.isNotBlank() && it.length <= 160 }, action = "Guardar")
@@ -192,7 +208,7 @@ private fun RecentCover(document: Document, model: LectorViewModel, modifier: Mo
 }
 
 @Composable
-private fun DocumentRow(document: Document, model: LectorViewModel, rename: () -> Unit, details: () -> Unit, share: () -> Unit) {
+private fun DocumentRow(document: Document, model: LectorViewModel, options: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val open = { model.open(android.net.Uri.parse(document.uri)) }
     Column {
@@ -210,22 +226,7 @@ private fun DocumentRow(document: Document, model: LectorViewModel, rename: () -
                 Icon(if (document.favorite) Icons.Default.Star else Icons.Default.StarBorder,
                     if (document.favorite) "Quitar de favoritos" else "Marcar como favorito")
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Opciones de ${document.name}") }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Abrir") }, leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
-                        onClick = { menu = false; open() })
-                    DropdownMenuItem(text = { Text("Compartir") }, leadingIcon = { Icon(Icons.Default.Share, null) },
-                        onClick = { menu = false; share() })
-                    DropdownMenuItem(text = { Text("Renombrar en la app") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
-                        onClick = { menu = false; rename() })
-                    DropdownMenuItem(text = { Text("Ver detalles") }, leadingIcon = { Icon(Icons.Default.Info, null) },
-                        onClick = { menu = false; details() })
-                    DropdownMenuItem(text = { Text("Quitar de recientes") }, enabled = document.recent,
-                        leadingIcon = { Icon(Icons.Default.RemoveCircleOutline, null) },
-                        onClick = { menu = false; model.hide(document) })
-                }
-            }
+            IconButton(onClick = options) { Icon(Icons.Default.MoreVert, "Opciones de ${document.name}") }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
     }
@@ -236,7 +237,6 @@ private fun pageCount(count: Int) = if (count == 1) "1 página" else "$count pá
 @Composable
 private fun DocumentCard(document: Document, model: LectorViewModel, showMenu: Boolean,
                          rename: () -> Unit, details: () -> Unit, share: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
     val progress = if (document.pages <= 1) 1f else (document.page + 1).toFloat() / document.pages
     val open = { model.open(android.net.Uri.parse(document.uri)) }
     SectionCard {
@@ -295,5 +295,17 @@ private fun EmptyLibraryCard(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+}
+
+@Composable
+private fun QuickAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, click: () -> Unit) {
+    Column(modifier.clickable(onClick = click), horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(Modifier.fillMaxWidth().height(72.dp), shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.primary) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(30.dp)) }
+        }
+        Text(label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center, maxLines = 2)
     }
 }

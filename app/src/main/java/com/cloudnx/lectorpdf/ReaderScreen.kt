@@ -429,7 +429,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     selection = selection.map { if (it.page == changed.page) changed else it }
                 },
                 onReveal = { toolbarVisible = true; bars = true },
-                onScrollDirection = { towardsStart -> toolbarVisible = towardsStart },
+                onScrollDirection = { towardsStart -> toolbarVisible = towardsStart; bars = towardsStart },
                 onMoveText = { at -> draft = draft?.copy(position = at) },
                 onAccessibleLink = ::openLink,
                 onTap = { index, point ->

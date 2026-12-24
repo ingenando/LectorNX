@@ -234,6 +234,7 @@ private fun MainNavigation(screen: Screen, select: (Screen) -> Unit, openPdf: ()
                 Icon(Icons.Default.Add, "Abrir PDF", Modifier.size(28.dp))
             }
             NavDestination(Icons.Default.Settings, "Ajustes", screen == Screen.SETTINGS) { select(Screen.SETTINGS) }
+            Spacer(Modifier.weight(1f))
         }
     }
 }
