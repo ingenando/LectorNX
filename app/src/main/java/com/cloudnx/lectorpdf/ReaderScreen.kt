@@ -22,6 +22,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -521,6 +522,30 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             exit = if (animate) fadeOut(tween(100)) + slideOutVertically(spring(stiffness = 750f)) { it / 4 } else ExitTransition.None
         ) {
             ReaderBar {
+                if (selection.isNotEmpty() && palette == null && editing == null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { mark("highlight", prefs.highlight.argb) }) { Text("Resaltar") }
+                        TextButton(onClick = { mark("underline", prefs.underline.argb) }) { Text("Subrayar") }
+                        TextButton(onClick = { placeNoteOrText(ReaderAction.NOTE) }) { Text("Nota") }
+                        TextButton(onClick = {
+                            try {
+                                clipboard.setText(AnnotatedString(selection.joinToString("\n\n") { it.text }))
+                                clearSelection(); model.notice("Texto copiado.")
+                            } catch (_: RuntimeException) { model.notice("Selecciona un fragmento más corto para copiarlo.") }
+                        }) { Text("Copiar") }
+                    }
+                }
+                if (palette == null && editing == null && total > 1) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${page + 1}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Slider(value = page.toFloat(), onValueChange = { go(it.roundToInt()) },
+                            valueRange = 0f..(total - 1).toFloat(), modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                        Text("$total", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 when {
                     editing != null -> Row(
                         Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -681,28 +706,29 @@ private fun baseName(file: String) = if (file.endsWith(".pdf", true)) file.dropL
 
 @Composable
 private fun ReaderBar(content: @Composable () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            content()
-        }
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), shape = RoundedCornerShape(36.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), shadowElevation = 10.dp) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { content() }
     }
 }
 
 @Composable
 private fun ReaderTools(tool: ReaderAction?, night: Boolean, choose: (ReaderAction) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    ReaderIconRow {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         for (action in ReaderAction.entries) {
             val active = action == tool || action == ReaderAction.NIGHT && night
-            IconButton(
-                onClick = { choose(action) },
-                modifier = Modifier.size(48.dp).semantics { selected = active },
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = if (active) colors.primaryContainer else Color.Transparent,
-                    contentColor = if (active) colors.primary else colors.onSurfaceVariant
-                )
-            ) { Icon(action.icon, action.label) }
+            Column(Modifier.width(64.dp).clickable { choose(action) }.padding(vertical = 4.dp)
+                .semantics { selected = active }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Surface(shape = RoundedCornerShape(18.dp),
+                    color = if (active) colors.primaryContainer else Color.Transparent,
+                    contentColor = if (active) colors.primary else colors.onSurfaceVariant) {
+                    Icon(action.icon, action.label, Modifier.padding(horizontal = 13.dp, vertical = 6.dp).size(22.dp))
+                }
+                Text(action.label, color = if (active) colors.primary else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
         }
     }
 }

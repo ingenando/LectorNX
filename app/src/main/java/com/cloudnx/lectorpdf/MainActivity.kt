@@ -166,7 +166,15 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
         )) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = { if (!reading) MainNavigation(screen, model::selectTab) },
+                bottomBar = { if (!reading) {
+                        val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                            val data = result.data
+                            if (result.resultCode == Activity.RESULT_OK && data != null) {
+                                getUris(data).firstOrNull()?.let { model.open(it, data.flags) }
+                            }
+                        }
+                        MainNavigation(screen, model::selectTab) { picker.launch(pdfPicker()) }
+                    } },
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing
             ) { insets ->
@@ -212,14 +220,31 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
 }
 
 @Composable
-private fun MainNavigation(screen: Screen, select: (Screen) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        NavigationBarItem(screen == Screen.LIBRARY, { select(Screen.LIBRARY) },
-            icon = { Icon(Icons.Default.Home, null) }, label = { Text("Inicio") })
-        NavigationBarItem(screen == Screen.TOOLS, { select(Screen.TOOLS) },
-            icon = { Icon(Icons.Default.Build, null) }, label = { Text("Herramientas") })
-        NavigationBarItem(screen == Screen.SETTINGS, { select(Screen.SETTINGS) },
-            icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Ajustes") })
+private fun MainNavigation(screen: Screen, select: (Screen) -> Unit, openPdf: () -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(36.dp), color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f),
+        shadowElevation = 10.dp) {
+        Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceAround) {
+            NavDestination(Icons.Default.Home, "Inicio", screen == Screen.LIBRARY) { select(Screen.LIBRARY) }
+            NavDestination(Icons.Default.Build, "Herramientas", screen == Screen.TOOLS) { select(Screen.TOOLS) }
+            FilledIconButton(onClick = openPdf, modifier = Modifier.size(54.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary)) {
+                Icon(Icons.Default.Add, "Abrir PDF", Modifier.size(28.dp))
+            }
+            NavDestination(Icons.Default.Settings, "Ajustes", screen == Screen.SETTINGS) { select(Screen.SETTINGS) }
+        }
+    }
+}
+
+@Composable
+private fun NavDestination(icon: ImageVector, label: String, selected: Boolean, click: () -> Unit) {
+    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.width(76.dp).clickable(onClick = click).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, label, tint = color, modifier = Modifier.size(24.dp))
+        Text(label, color = color, style = MaterialTheme.typography.labelSmall)
     }
 }
 
