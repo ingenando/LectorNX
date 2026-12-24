@@ -167,15 +167,19 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
         )) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = { if (!reading) {
+                bottomBar = { if (!reading) MainNavigation(screen, model::selectTab) },
+                floatingActionButton = {
+                    if (screen == Screen.LIBRARY) {
                         val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                             val data = result.data
                             if (result.resultCode == Activity.RESULT_OK && data != null) {
                                 getUris(data).firstOrNull()?.let { model.open(it, data.flags) }
                             }
                         }
-                        MainNavigation(screen, model::selectTab) { picker.launch(pdfPicker()) }
-                    } },
+                        ExtendedFloatingActionButton(onClick = { picker.launch(pdfPicker()) },
+                            icon = { Icon(Icons.Default.Add, null) }, text = { Text("Abrir PDF") })
+                    }
+                },
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing
             ) { insets ->
@@ -221,7 +225,7 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
 }
 
 @Composable
-private fun MainNavigation(screen: Screen, select: (Screen) -> Unit, openPdf: () -> Unit) {
+private fun MainNavigation(screen: Screen, select: (Screen) -> Unit) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
         shape = RoundedCornerShape(36.dp), color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f),
         shadowElevation = 10.dp) {
@@ -229,13 +233,7 @@ private fun MainNavigation(screen: Screen, select: (Screen) -> Unit, openPdf: ()
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceAround) {
             NavDestination(Icons.Default.Home, "Inicio", screen == Screen.LIBRARY) { select(Screen.LIBRARY) }
             NavDestination(Icons.Default.Build, "Herramientas", screen == Screen.TOOLS) { select(Screen.TOOLS) }
-            FilledIconButton(onClick = openPdf, modifier = Modifier.size(54.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary)) {
-                Icon(Icons.Default.Add, "Abrir PDF", Modifier.size(28.dp))
-            }
             NavDestination(Icons.Default.Settings, "Ajustes", screen == Screen.SETTINGS) { select(Screen.SETTINGS) }
-            Spacer(Modifier.weight(1f))
         }
     }
 }
