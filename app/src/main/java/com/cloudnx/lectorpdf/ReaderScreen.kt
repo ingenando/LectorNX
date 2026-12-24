@@ -2,6 +2,7 @@
 
 package com.cloudnx.lectorpdf
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
@@ -9,6 +10,15 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -28,10 +38,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -91,6 +106,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val busy by model.busy.collectAsStateWithLifecycle()
     val history by model.annotationHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
@@ -361,7 +377,11 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         placeholder = { Text("Buscar en este PDF") }, shape = MaterialTheme.shapes.medium)
                     if (search.running) CircularProgressIndicator(Modifier.padding(horizontal = 8.dp).size(20.dp), strokeWidth = 2.dp)
                     else Text(if (search.results.isEmpty()) "0" else "${hit + 1} de ${search.results.size}",
-                        Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelSmall)
+                        Modifier.padding(start = 6.dp).semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = if (search.results.isEmpty()) "Sin coincidencias"
+                            else "Coincidencia ${hit + 1} de ${search.results.size}"
+                        }, style = MaterialTheme.typography.labelSmall)
                     IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Coincidencia anterior") }
                     IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Coincidencia siguiente") }
                     IconButton(onClick = ::toggleSearch) { Icon(Icons.Default.Close, "Cerrar búsqueda") }
@@ -404,12 +424,14 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     horizontal = if (next <= 1.001f) .5f else (newOffset / (next - 1f)).coerceIn(0f, 1f)
                     zoom = next
                 },
-                onDouble = {
+                onDouble = { focal ->
                     toolbarVisible = true
-                    zoom = if (zoom > 1.05f) 1f else 2f
-                    horizontal = .5f
+                    val wasZoomed = zoom > 1.05f
+                    zoom = if (wasZoomed) 1f else 2f
+                    horizontal = if (wasZoomed) .5f else focal.x.coerceIn(0f, 1f)
                 },
                 onSelect = {
+                    if (it != null && selection.isEmpty()) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     selection = listOfNotNull(it)
                     if (it != null) { bars = true; toolbarVisible = true }
                 },
@@ -431,6 +453,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 onReveal = { toolbarVisible = true; bars = true },
                 onScrollDirection = { towardsStart -> toolbarVisible = towardsStart },
                 onMoveText = { at -> draft = draft?.copy(position = at) },
+                onAccessibleLink = ::openLink,
                 onTap = { index, point ->
                     val wasHidden = !toolbarVisible
                     toolbarVisible = true
@@ -491,7 +514,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
 
         val editing = draft
         val palette = colorPicker
-        if (toolbarVisible || palette != null || editing != null) {
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        AnimatedVisibility(
+            visible = toolbarVisible || palette != null || editing != null,
+            enter = if (animate) fadeIn(tween(100)) + slideInVertically(spring(stiffness = 750f)) { it / 4 } else EnterTransition.None,
+            exit = if (animate) fadeOut(tween(100)) + slideOutVertically(spring(stiffness = 750f)) { it / 4 } else ExitTransition.None
+        ) {
             ReaderBar {
                 when {
                     editing != null -> Row(
@@ -685,6 +713,7 @@ private fun ReaderColors(action: ReaderAction, preferred: MarkColor, close: () -
         for (color in MarkColor.entries) {
             IconButton(onClick = { pick(color) }, modifier = Modifier.size(48.dp).semantics {
                 contentDescription = "${action.label} en ${color.label.lowercase()}"
+                selected = color == preferred
             }) {
                 Box(Modifier.size(25.dp).background(Color(color.argb), CircleShape), contentAlignment = Alignment.Center) {
                     if (color == preferred) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.Black)

@@ -42,3 +42,8 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - Comprimir PDF optimiza imágenes opacas grandes y conserva el texto, los recursos vectoriales y la transparencia. Si el resultado no reduce el tamaño, entrega una copia con los mismos bytes del original.
 - Imprimir abre el servicio de Android desde Herramientas o el lector. Admite rangos y conserva los cambios del lector cuando el PDF autoriza exportarlos. Los archivos de impresión se preparan en caché.
 - Reconocer texto (OCR) usa un modelo latino de ML Kit incluido en el APK. Añade una capa de texto invisible y seleccionable a las páginas elegidas sin texto previo. El escaneo se conserva. Deja intactas las páginas con una capa de texto y mantiene el PDF original.
+
+## Bloque 5
+
+- La guía apple-design se aplicó a la respuesta visual y táctil, los gestos, las transiciones y la accesibilidad. La barra usa una entrada y salida breve, que respeta la preferencia de animaciones de Android. Los vínculos tienen acciones para TalkBack y la búsqueda anuncia el contador. Las manijas conservan el punto de agarre y amplían su área táctil. El doble toque centra el zoom horizontal en el punto tocado y el texto libre sigue el desplazamiento del dedo.
+- Referencia https://www.ui-skills.com/skills/emilkowalski/apple-design

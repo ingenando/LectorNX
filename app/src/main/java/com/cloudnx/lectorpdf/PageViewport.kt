@@ -45,7 +45,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -90,9 +93,9 @@ internal fun PageViewport(
     target: PageJump?, notes: Map<Int, List<Annotation>>, search: Map<Int, List<Selection>>,
     activeHit: Selection?, selection: Map<Int, Selection>, firstSelectedPage: Int?, lastSelectedPage: Int?,
     draft: TextDraft?, canSelect: Boolean, inkMode: InkMode?, onStroke: (Int, InkMode, List<Offset>) -> Unit,
-    onProgress: (Progress) -> Unit, onJumpConsumed: (Long) -> Unit, onTransform: (scale: Float, horizontalDelta: Float, focalX: Float) -> Unit, onDouble: () -> Unit,
+    onProgress: (Progress) -> Unit, onJumpConsumed: (Long) -> Unit, onTransform: (scale: Float, horizontalDelta: Float, focalX: Float) -> Unit, onDouble: (Offset) -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
-    onMoveText: (Offset) -> Unit,
+    onMoveText: (Offset) -> Unit, onAccessibleLink: (PdfTarget) -> Unit,
     onTap: (Int, Offset) -> Unit, onReveal: () -> Unit, onScrollDirection: (towardsStart: Boolean) -> Unit
 ) {
     val transform by rememberUpdatedState(onTransform)
@@ -186,7 +189,7 @@ internal fun PageViewport(
                         startHandle = index == firstSelectedPage, endHandle = index == lastSelectedPage,
                         draft = draft?.takeIf { it.page == index }, canSelect = canSelect && inkMode == null,
                         inkMode = inkMode, onStroke = { mode, points -> onStroke(index, mode, points) }, onTap = { onTap(index, it) },
-                        onDouble = onDouble, onSelect = onSelect, onSelectionFinished = onSelectionFinished,
+                        onDouble = onDouble, onAccessibleLink = onAccessibleLink, onReveal = onReveal, onSelect = onSelect, onSelectionFinished = onSelectionFinished,
                         onAdjustSelection = onAdjustSelection, onMoveText = onMoveText,
                         onPan = { dx, dy -> transform(1f, dx, .5f); panVertically(dy) })
                 }
@@ -267,7 +270,7 @@ private fun PageSurface(
     reading: Reading, horizontal: Float, zoom: Float, notes: List<Annotation>, matches: List<Selection>, active: Selection?,
     selection: Selection?, startHandle: Boolean, endHandle: Boolean, draft: TextDraft?,
     canSelect: Boolean, inkMode: InkMode?, onStroke: (InkMode, List<Offset>) -> Unit,
-    onTap: (Offset) -> Unit, onDouble: () -> Unit,
+    onTap: (Offset) -> Unit, onDouble: (Offset) -> Unit, onAccessibleLink: (PdfTarget) -> Unit, onReveal: () -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
     onMoveText: (Offset) -> Unit, onPan: (Float, Float) -> Unit
 ) {
@@ -314,13 +317,24 @@ private fun PageSurface(
     val adjustSelection by rememberUpdatedState(onAdjustSelection)
     val pan by rememberUpdatedState(onPan)
     val moveText by rememberUpdatedState(onMoveText)
+    val textDraft by rememberUpdatedState(draft)
     val finishStroke by rememberUpdatedState(onStroke)
     val stroke = remember(index, inkMode) { mutableStateListOf<Offset>() }
 
     fun origin(container: Float, page: Float, position: Float): Float =
         if (container >= page) (container - page) / 2f else (container - page) * position
 
-    Box(modifier.semantics { contentDescription = "Página ${index + 1} del PDF" }.clipToBounds()
+    Box(modifier.semantics {
+        contentDescription = "Página ${index + 1} del PDF"
+        onClick(label = "Mostrar controles de lectura") { onReveal(); true }
+        customActions = session.info.links[index].orEmpty().map { link ->
+            val label = when (val target = link.target) {
+                is PdfTarget.Internal -> "Ir a la página ${target.location.page + 1}"
+                is PdfTarget.Web -> "Abrir enlace ${android.net.Uri.parse(target.url).host.orEmpty()}"
+            }
+            CustomAccessibilityAction(label) { onAccessibleLink(link.target); true }
+        }
+    }.clipToBounds()
         .pointerInput(index) {
             fun point(at: Offset): Offset {
                 val left = origin(size.width.toFloat(), width, horizontalState)
@@ -329,7 +343,7 @@ private fun PageSurface(
             detectTapGestures(onTap = { at ->
                 val relative = point(at)
                 if (relative.x in 0f..1f && relative.y in 0f..1f) tap(relative)
-            }, onDoubleTap = { doubleTap() })
+            }, onDoubleTap = { doubleTap(point(it)) })
         }
         .pointerInput(session.source.file, index, canSelect) {
             if (!canSelect) return@pointerInput
@@ -387,13 +401,21 @@ private fun PageSurface(
         }
         .pointerInput(index, zoom > 1.001f, draft != null) {
             if (zoom <= 1.001f && draft == null) return@pointerInput
+            var movedText = Offset.Zero
+            var textLimit = Offset.Zero
             detectDragGestures(orientationLock = if (draft != null) null else Orientation.Horizontal,
-                onDragStart = { _, _, _ -> }, onDragEnd = {}, onDragCancel = {},
+                onDragStart = { _, _, _ ->
+                    textDraft?.bounds(dimensions)?.let { bounds ->
+                        movedText = Offset(bounds.left, bounds.top)
+                        textLimit = Offset(1f - bounds.width, 1f - bounds.height)
+                    }
+                }, onDragEnd = {}, onDragCancel = {},
                 shouldAwaitTouchSlop = { true }, onDrag = { change, amount ->
                     change.consume()
                     if (draft != null) {
-                        val left = origin(size.width.toFloat(), width, horizontalState)
-                        moveText(Offset((change.position.x - left) / width, change.position.y / size.height))
+                        movedText = Offset((movedText.x + amount.x / width).coerceIn(0f, textLimit.x),
+                            (movedText.y + amount.y / size.height).coerceIn(0f, textLimit.y))
+                        moveText(movedText)
                     } else pan(-amount.x / size.width.coerceAtLeast(1), amount.y)
                 })
         }
@@ -409,10 +431,11 @@ private fun PageSurface(
                     val end = Offset(left + initial.lastBox.right * width, initial.lastBox.bottom * size.height + handleDrop)
                     val startDistance = if (hasStartHandle) (down.position - start).getDistance() else Float.POSITIVE_INFINITY
                     val endDistance = if (hasEndHandle) (down.position - end).getDistance() else Float.POSITIVE_INFINITY
-                    if (minOf(startDistance, endDistance) > 18.dp.toPx()) return@awaitEachGesture
+                    if (minOf(startDistance, endDistance) > 24.dp.toPx()) return@awaitEachGesture
                     val movingStart = startDistance <= endDistance
                     down.consume()
-                    var point = down.position
+                    val grabOffset = down.position - if (movingStart) start else end
+                    var point = down.position - grabOffset
                     var moved = false
                     var pageText: PageText? = null
                     fun changeRange() {
@@ -433,7 +456,7 @@ private fun PageSurface(
                     drag(down.id) { change ->
                         change.consume()
                         moved = true
-                        point = change.position
+                        point = change.position - grabOffset
                         changeRange()
                     }
                     if (!moved) load.cancel()
