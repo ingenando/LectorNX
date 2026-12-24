@@ -59,5 +59,45 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 - Se compiló la variante QA con Gradle. Se verificaron el identificador independiente `com.cloudnx.lectorpdf.pruebas`, versión 1.2-pruebas, código 3, Android mínimo 26, alineación de 16 KB y firma v2/v3. La clave de la edición de prueba se conserva fuera de Git.
 - Gradle completó `:app:assembleQa :app:lintQa`. Android Lint informó cero errores y 16 advertencias.
-- Se publicó un único APK firmado en la rama privada `entrega/v1.2-pruebas`. GitHub devolvió HTTP 401 al cargarlo en Releases. El enlace de descarga de README.md apunta al commit del APK.
+- Se publicó un único APK firmado en la rama privada `entrega/v1.2-pruebas`. GitHub devolvió HTTP 401 al cargarlo en Releases. La entrega de APK ahora se gestiona mediante GitHub Actions y Releases.
 - La descarga HTTPS desde GitHub devolvió 67 331 621 bytes y coincidió byte por byte con el APK firmado. SHA-256 del APK `5d28feecc2f7856b4502583eea1269f6cca64a782d0be40ab6e77b4b77d66abc`.
+
+## Compilación y publicación automática
+
+El workflow **Android** compila QA en pushes y pull requests hacia `main`. Ejecuta `:app:lintQa` y `:app:testQaUnitTest` y deja el APK QA sin firmar en **Artifacts**. Si la variante carece de pruebas unitarias, Gradle indica `NO-SOURCE`. El tamaño en bytes y MiB aparece en el resumen. QA hereda R8 y la reducción de recursos de Release. [Ejecuciones de Android](https://github.com/ingenando/LectorNX/actions/workflows/android.yml).
+
+Un push de etiqueta `v*` compila la variante Release, ejecuta sus tareas de lint y pruebas y firma el APK en un job separado. Ese job verifica la firma, informa el peso firmado y adjunta `Lector-NX.apk` a la GitHub Release de la etiqueta. Al repetir la ejecución, se reemplaza el asset con ese nombre. [Releases](https://github.com/ingenando/LectorNX/releases).
+
+### Secretos de firma
+
+En el repositorio privado, abre **Settings → Secrets and variables → Actions → New repository secret**. Crea estos cuatro **Repository secrets**.
+
+| Nombre exacto | Valor |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Contenido completo del JKS o PKCS#12 codificado en Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | Contraseña del contenedor de la keystore |
+| `ANDROID_KEY_ALIAS` | Alias de la clave de firma dentro de la keystore |
+| `ANDROID_KEY_PASSWORD` | Contraseña de la clave. Si coincide con la del contenedor, usa el mismo valor en ambos secretos |
+
+Puedes cargarlos desde una terminal autenticada en GitHub CLI. Cambia la ruta por la de tu keystore local. Las tres últimas llamadas piden el valor de forma interactiva.
+
+```bash
+base64 < /ruta/privada/lector-nx.jks | tr -d '\r\n' | gh secret set ANDROID_KEYSTORE_BASE64 --repo ingenando/LectorNX
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo ingenando/LectorNX
+gh secret set ANDROID_KEY_ALIAS --repo ingenando/LectorNX
+gh secret set ANDROID_KEY_PASSWORD --repo ingenando/LectorNX
+```
+
+Base64 es una codificación. Mantén la keystore, su representación Base64 y las contraseñas en almacenamiento privado. El job de publicación reconstruye el archivo en el directorio temporal del runner y lo elimina al salir. Para actualizar una instalación existente de la app principal, usa la misma clave de esa instalación. Release usa `com.cloudnx.lectorpdf` y QA usa `com.cloudnx.lectorpdf.pruebas`.
+
+### Publicar una versión
+
+1. Integra en `main` los valores de `versionName` y `versionCode` para la versión.
+2. Etiqueta el commit que quieras publicar y sube la etiqueta. Por ejemplo, para la versión 1.3.6:
+
+   ```bash
+   git tag v1.3.6
+   git push origin refs/tags/v1.3.6
+   ```
+
+3. Revisa el job **Firmar y publicar** en Actions. Descarga `Lector-NX.apk` desde los assets de la publicación correspondiente.

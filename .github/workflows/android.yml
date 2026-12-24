@@ -1,0 +1,140 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ANDROID_PLATFORM_PACKAGE: 'platforms;android-37.2'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+
+jobs:
+  build:
+    name: Compilar y verificar
+    runs-on: ubuntu-24.04
+    env:
+      BUILD_VARIANT: ${{ github.ref_type == 'tag' && 'Release' || 'Qa' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Instalar SDK de Android
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) >/dev/null
+          "$sdkmanager" --install "$ANDROID_PLATFORM_PACKAGE" "build-tools;$ANDROID_BUILD_TOOLS"
+
+      - name: Compilar, analizar y ejecutar pruebas unitarias
+        run: |
+          ./gradlew --no-daemon --console=plain \
+            ":app:assemble${BUILD_VARIANT}" \
+            ":app:lint${BUILD_VARIANT}" \
+            ":app:test${BUILD_VARIANT}UnitTest"
+
+      - name: Medir APK
+        id: apk
+        run: |
+          variant="${BUILD_VARIANT,,}"
+          apk="app/build/outputs/apk/$variant/app-$variant-unsigned.apk"
+          test -s "$apk"
+          bytes=$(stat -c '%s' "$apk")
+          mib=$(awk -v bytes="$bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')
+          printf '### APK %s\n\n%s bytes (%s MiB)\n' "$BUILD_VARIANT" "$bytes" "$mib" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'path=%s\n' "$apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lector-NX-${{ env.BUILD_VARIANT }}-unsigned-${{ github.sha }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Firmar y publicar
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: android-release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lector-NX-Release-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/lector-nx-release
+
+      - name: Instalar herramientas de firma
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) >/dev/null
+          "$sdkmanager" --install "build-tools;$ANDROID_BUILD_TOOLS"
+
+      - name: Firmar y verificar APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for secret in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!secret}" ]]; then
+              printf '::error::Falta el secreto %s. Consulta HANDOFF.md.\n' "$secret"
+              exit 1
+            fi
+          done
+
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/lector-nx-keystore-XXXXXX")
+          aligned=$(mktemp "$RUNNER_TEMP/lector-nx-aligned-XXXXXX.apk")
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+
+          build_tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          unsigned="$RUNNER_TEMP/lector-nx-release/app-release-unsigned.apk"
+          signed="$RUNNER_TEMP/Lector-NX.apk"
+          "$build_tools/zipalign" -f -P 16 4 "$unsigned" "$aligned"
+          "$build_tools/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false \
+            --out "$signed" "$aligned"
+          "$build_tools/apksigner" verify --verbose "$signed"
+          "$build_tools/zipalign" -c -P 16 4 "$signed"
+
+          bytes=$(stat -c '%s' "$signed")
+          mib=$(awk -v bytes="$bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')
+          printf '### APK Release firmado\n\n%s bytes (%s MiB)\n' "$bytes" "$mib" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar APK en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="$RUNNER_TEMP/Lector-NX.apk"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release upload "$GITHUB_REF_NAME" "$apk" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk" --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
