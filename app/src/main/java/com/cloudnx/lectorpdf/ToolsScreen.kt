@@ -34,6 +34,7 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.MERGE -> Icons.Default.MergeType
     ToolMode.EXTRACT -> Icons.Default.CallSplit
     ToolMode.ROTATE -> Icons.Default.RotateRight
+    ToolMode.DELETE -> Icons.Default.DeleteOutline
     ToolMode.REORDER -> Icons.Default.Reorder
     ToolMode.SPLIT -> Icons.Default.ContentCut
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
@@ -49,6 +50,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
                 ToolMode.MERGE -> "Combina documentos en el orden que elijas."
                 ToolMode.EXTRACT -> "Crea un PDF con las páginas seleccionadas."
                 ToolMode.ROTATE -> "Cambia la orientación de una o varias páginas."
+                ToolMode.DELETE -> "Quita páginas seleccionadas de una copia."
                 ToolMode.REORDER -> "Cambia el orden de las páginas con las flechas."
                 ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
                 ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
@@ -110,10 +112,15 @@ fun ToolsScreen(model: LectorViewModel) {
                 ToolMode.MERGE -> state.files.size >= 2
                 ToolMode.EXTRACT -> state.selected.isNotEmpty()
                 ToolMode.ROTATE -> state.rotations.isNotEmpty()
+                ToolMode.DELETE -> state.selected.isNotEmpty() && state.selected.size < pages
                 ToolMode.REORDER -> state.order.withIndex().any { (index, page) -> page != index }
                 else -> false
             }
-            val outputPages = if (mode == ToolMode.EXTRACT) state.selected.size else pages
+            val outputPages = when (mode) {
+                ToolMode.EXTRACT -> state.selected.size
+                ToolMode.DELETE -> pages - state.selected.size
+                else -> pages
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { open.launch(pdfPicker(merged)) }) {
@@ -165,7 +172,7 @@ fun ToolsScreen(model: LectorViewModel) {
                     AssistChip(onClick = { model.selectPages((0 until pages).toSet()) }, label = { Text("Todas") },
                         leadingIcon = { Icon(Icons.Default.SelectAll, null, Modifier.size(17.dp)) })
                     AssistChip(onClick = { model.selectPages(emptySet()) }, label = { Text("Ninguna") })
-                    if (mode == ToolMode.EXTRACT) AssistChip(onClick = { range = true }, label = { Text("Introducir rango") },
+                    if (mode == ToolMode.EXTRACT || mode == ToolMode.DELETE) AssistChip(onClick = { range = true }, label = { Text("Introducir rango") },
                         leadingIcon = { Icon(Icons.Default.Numbers, null, Modifier.size(17.dp)) })
                 }
                 if (mode == ToolMode.ROTATE) {
@@ -218,7 +225,7 @@ fun ToolsScreen(model: LectorViewModel) {
                 }
             }
             if (range) {
-                InputDialog("Extraer por rango", "Ejemplo 1-3,5", "", { range = false }, {
+                InputDialog("Seleccionar por rango", "Ejemplo 1-3,5", "", { range = false }, {
                     parseRange(it, pages)?.let(model::selectPages)
                 }, KeyboardType.Text, { parseRange(it, pages) != null }, "Usa números de 1 a $pages.", "Seleccionar")
             }

@@ -33,6 +33,7 @@ enum class ToolMode(val label: String, val filename: String) {
     MERGE("Unir PDF", "PDF unidos.pdf"),
     EXTRACT("Extraer páginas", "Páginas extraídas.pdf"),
     ROTATE("Rotar páginas", "PDF rotado.pdf"),
+    DELETE("Borrar páginas", "PDF sin páginas seleccionadas.pdf"),
     REORDER("Reordenar páginas", "PDF reordenado.pdf"),
     SPLIT("Dividir PDF", "PDF dividido.zip"),
     PDF_TO_IMAGE("PDF a imagen", ""),

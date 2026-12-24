@@ -26,6 +26,15 @@ internal object PdfPages {
         }
     }
 
+    fun delete(document: PDDocument, indices: Set<Int>) {
+        val count = document.numberOfPages
+        require(indices.isNotEmpty() && indices.size < count && indices.all { it in 0 until count }) {
+            "Selecciona las páginas que quieres quitar y conserva al menos una."
+        }
+        require(document.currentAccessPermission.canAssembleDocument()) { "El PDF restringe cambiar sus páginas." }
+        for (index in indices.sortedDescending()) document.removePage(index)
+    }
+
     fun reorder(document: PDDocument, order: List<Int>) {
         val pages = document.pages.toList()
         require(order.size == pages.size && order.toSet() == pages.indices.toSet()) { "El orden debe incluir cada página una sola vez." }

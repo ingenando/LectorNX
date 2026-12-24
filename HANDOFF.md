@@ -37,3 +37,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 - Dividir PDF crea archivos con la cantidad de páginas indicada y los guarda en un ZIP. La salida se prepara en un archivo temporal antes de escribir el destino.
 - Reordenar páginas muestra miniaturas y permite cambiar su posición con flechas. Conserva los objetos de página para que las referencias internas sigan apuntando a la página movida.
+- Borrar páginas genera una copia nueva y requiere conservar al menos una página. La selección admite miniaturas y rangos.

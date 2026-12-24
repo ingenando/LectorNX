@@ -493,6 +493,7 @@ object PdfEngine {
                 }
             } else {
                 if (mode == ToolMode.REORDER) PdfPages.reorder(pdf, order)
+                if (mode == ToolMode.DELETE) PdfPages.delete(pdf, selected)
                 for ((page, amount) in rotations) {
                     val target = pdf.getPage(page)
                     target.rotation = Math.floorMod(target.rotation + amount, 360)
