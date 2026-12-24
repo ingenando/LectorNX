@@ -328,49 +328,26 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { panel = "share" }) { Icon(Icons.Default.Share, "Compartir página o PDF") }
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más opciones de lectura") }
-                    DropdownMenu(menu, { menu = false }) {
-                        fun close() { menu = false }
-                        DropdownMenuItem(text = { Text("Buscar") }, leadingIcon = { Icon(Icons.Default.Search, null) },
-                            onClick = { close(); if (!searching) toggleSearch() })
-                        DropdownMenuItem(text = { Text("Marcadores") }, leadingIcon = { Icon(Icons.Default.Bookmarks, null) },
-                            onClick = { close(); panel = "bookmarks" })
-                        if (selection.isNotEmpty()) {
-                            DropdownMenuItem(text = { Text("Acciones de selección") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
-                                onClick = { close(); selectionMenu = true })
-                        } else {
-                            DropdownMenuItem(text = { Text("Seleccionar todo") }, leadingIcon = { Icon(Icons.Default.SelectAll, null) },
-                                onClick = { close(); selectDocument() })
-                        }
-                        DropdownMenuItem(text = { Text("Imprimir") }, leadingIcon = { Icon(Icons.Default.Print, null) },
-                            enabled = session.info.rights.print, onClick = { close(); model.printReader { printPdf(context, model, it) } })
-                        DropdownMenuItem(text = { Text("Abrir con…") }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) },
-                            onClick = { close(); model.sharePdf(document) { openPdfWith(context, model, it) } })
-                        DropdownMenuItem(text = { Text("Ir a una página") }, onClick = { close(); panel = "jump" },
-                            leadingIcon = { Icon(Icons.Default.Numbers, null) })
-                        if (prefs.single) {
-                            DropdownMenuItem(text = { Text("Página anterior") }, enabled = page > 0,
-                                leadingIcon = { Icon(Icons.Default.ChevronLeft, null) }, onClick = { close(); go(page - columns) })
-                            DropdownMenuItem(text = { Text("Página siguiente") }, enabled = page + columns < total,
-                                leadingIcon = { Icon(Icons.Default.ChevronRight, null) }, onClick = { close(); go(page + columns) })
-                        }
-                        DropdownMenuItem(text = { Text("Índice y miniaturas") },
-                            onClick = { close(); panel = "outline" }, leadingIcon = { Icon(Icons.Default.List, null) })
-                        DropdownMenuItem(text = { Text("Deshacer anotación") }, enabled = history.canUndo,
-                            onClick = { close(); model.undoAnnotation() }, leadingIcon = { Icon(Icons.Default.Undo, null) })
-                        DropdownMenuItem(text = { Text("Rehacer anotación") }, enabled = history.canRedo,
-                            onClick = { close(); model.redoAnnotation() }, leadingIcon = { Icon(Icons.Default.Redo, null) })
-                        DropdownMenuItem(text = { Text("Anotaciones") }, onClick = { close(); panel = "notes" },
-                            leadingIcon = { Icon(Icons.Default.StickyNote2, null) })
-                        if (session.info.rights.fill && session.info.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Modo formulario") },
-                            onClick = { close(); panel = "form" }, leadingIcon = { Icon(Icons.Default.EditNote, null) })
-                        DropdownMenuItem(text = { Text("Exportar copia con anotaciones") },
-                            onClick = { close(); panel = "annotatedExport" }, leadingIcon = { Icon(Icons.Default.SaveAlt, null) })
-                        DropdownMenuItem(text = { Text("Controles de lectura") }, onClick = { close(); panel = "controls" },
-                            leadingIcon = { Icon(Icons.Default.Tune, null) })
-                    }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más opciones de lectura") }
+            }
+            if (menu) ReaderList("Opciones de lectura", { menu = false }) {
+                item { SectionLabel("Leer", Modifier.padding(start = 22.dp, top = 6.dp, bottom = 4.dp)) }
+                item { ActionRow(Icons.Default.Search, "Buscar", "Encuentra texto en este PDF") { menu = false; if (!searching) toggleSearch() } }
+                item { ActionRow(Icons.Default.Bookmarks, "Marcadores", "Páginas que guardaste") { menu = false; panel = "bookmarks" } }
+                item { ActionRow(Icons.Default.List, "Índice y miniaturas", "Explora la estructura del documento") { menu = false; panel = "outline" } }
+                item { ActionRow(Icons.Default.Numbers, "Ir a una página", "Página ${page + 1} de $total") { menu = false; panel = "jump" } }
+                item { SectionLabel("Anotar", Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+                item { ActionRow(Icons.Default.StickyNote2, "Anotaciones", "Revisa tus notas y marcas") { menu = false; panel = "notes" } }
+                if (history.canUndo) item { ActionRow(Icons.Default.Undo, "Deshacer anotación") { menu = false; model.undoAnnotation() } }
+                if (history.canRedo) item { ActionRow(Icons.Default.Redo, "Rehacer anotación") { menu = false; model.redoAnnotation() } }
+                if (session.info.rights.fill && session.info.fields.isNotEmpty()) item {
+                    ActionRow(Icons.Default.EditNote, "Modo formulario", "Rellena los campos del PDF") { menu = false; panel = "form" }
                 }
+                item { SectionLabel("Documento", Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+                item { ActionRow(Icons.Default.SaveAlt, "Exportar copia con anotaciones", "Crea un PDF nuevo con tus marcas") { menu = false; panel = "annotatedExport" } }
+                if (session.info.rights.print) item { ActionRow(Icons.Default.Print, "Imprimir") { menu = false; model.printReader { printPdf(context, model, it) } } }
+                item { ActionRow(Icons.Default.OpenInNew, "Abrir con…", "Elige otra aplicación") { menu = false; model.sharePdf(document) { openPdfWith(context, model, it) } } }
+                item { ActionRow(Icons.Default.Tune, "Controles de lectura", "Zoom, rotación y pantalla") { menu = false; panel = "controls" } }
             }
             if (searching) {
                 Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -444,7 +421,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         val kind = tool?.markup
                         val color = markupColor
                         if (kind != null && color != null) mark(kind, color)
-                        else selectionMenu = true
+                        else Unit
                     }
                 },
                 onAdjustSelection = { changed ->
