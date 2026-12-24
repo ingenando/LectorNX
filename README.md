@@ -7,7 +7,11 @@ Lector PDF para Android 8.0 o posterior. El proyecto usa Kotlin, Jetpack Compose
 Abre esta carpeta en Android Studio y sincroniza Gradle con el SDK de Android 37.2 y un JDK 21. El Gradle Wrapper está incluido.
 
 ```sh
-./gradlew :app:assembleRelease
+./gradlew :app:assembleQa :app:lintQa
 ```
 
-El APK sin firmar se genera en `app/build/outputs/apk/release/`. Para actualizar una instalación de Lector NX 1.0, firma la variante Release con el keystore original. El archivo de firma se conserva aparte del proyecto.
+La variante QA genera el APK sin firmar en `app/build/outputs/apk/qa/`. Su identificador `com.cloudnx.lectorpdf.pruebas` permite instalarla junto a Lector NX. La entrega firmada está en [Releases](https://github.com/ingenando/LectorNX/releases).
+
+La variante `assembleRelease` mantiene el identificador de la app principal. Para actualizar una instalación existente de la app principal, Android requiere la firma original. Las claves se conservan fuera del repositorio.
+
+El estado por bloque y la validación de esta versión están en [HANDOFF.md](HANDOFF.md).
