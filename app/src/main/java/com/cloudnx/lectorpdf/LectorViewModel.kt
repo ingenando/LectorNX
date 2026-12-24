@@ -164,6 +164,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         if (trimmed.isNotEmpty()) repository.dao.rename(document.uri, trimmed)
     }
     fun hide(document: Document) = viewModelScope.launch { repository.dao.hide(document.uri) }
+    fun toggleFavorite(document: Document) = viewModelScope.launch { repository.dao.toggleFavorite(document.uri) }
     fun update(change: (Preferences) -> Preferences) = viewModelScope.launch { repository.settings.update(change) }
     fun reset() = viewModelScope.launch { repository.settings.reset() }
     fun refreshCache() = viewModelScope.launch { cache.value = repository.cacheSize() }

@@ -49,7 +49,8 @@ data class ReaderSession(val document: Document, val source: Source, val info: P
 
 class PdfRepository(private val app: Application) {
     init { PDFBoxResourceLoader.init(app) }
-    val dao = Room.databaseBuilder(app, LibraryDatabase::class.java, "lector.db").build().library()
+    val dao = Room.databaseBuilder(app, LibraryDatabase::class.java, "lector.db")
+        .addMigrations(addFavorites).build().library()
     val settings = SettingsRepository(app)
     private val resolver = app.contentResolver
     private val imports = File(app.filesDir, "documentos")

@@ -30,6 +30,7 @@ fun LibraryScreen(model: LectorViewModel) {
     val documents by model.library.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var alphabetic by rememberSaveable { mutableStateOf(false) }
+    var onlyFavorites by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<Document?>(null) }
     var details by remember { mutableStateOf<Document?>(null) }
@@ -41,7 +42,7 @@ fun LibraryScreen(model: LectorViewModel) {
         }
     }
     val openPicker = { picker.launch(pdfPicker()) }
-    val visible = documents.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val visible = documents.filter { (!onlyFavorites || it.favorite) && it.name.contains(query.trim(), ignoreCase = true) }
     val recent = visible.filter(Document::recent)
     val sorted = if (alphabetic) visible.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, Document::name)) else visible
 
@@ -71,6 +72,8 @@ fun LibraryScreen(model: LectorViewModel) {
                 }
                 if (documents.isNotEmpty()) {
                     item {
+                        FilterChip(onlyFavorites, { onlyFavorites = !onlyFavorites }, { Text("Favoritos") },
+                            leadingIcon = { Icon(if (onlyFavorites) Icons.Default.Star else Icons.Default.StarBorder, null) })
                         OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                             shape = MaterialTheme.shapes.large, placeholder = { Text("Buscar en la biblioteca") },
                             leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = {
@@ -78,7 +81,7 @@ fun LibraryScreen(model: LectorViewModel) {
                             })
                     }
                 }
-                if (query.isBlank() && recent.isNotEmpty() && !alphabetic) {
+                if (!onlyFavorites && query.isBlank() && recent.isNotEmpty() && !alphabetic) {
                     item { SectionLabel("Recientes", Modifier.padding(top = 10.dp)) }
                     items(recent.take(3), key = { "recent-${it.uri}" }) { document ->
                         DocumentCard(document, model, false, {}, {}, {})
@@ -88,12 +91,15 @@ fun LibraryScreen(model: LectorViewModel) {
                     item { EmptyLibraryCard(Modifier.padding(top = 8.dp, bottom = 7.dp)) }
                 }
                 if (sorted.isNotEmpty()) {
-                    item { SectionLabel(if (query.isBlank()) "Todos tus PDF" else "Resultados", Modifier.padding(top = 7.dp)) }
+                    item { SectionLabel(if (query.isNotBlank()) "Resultados" else if (onlyFavorites) "Favoritos" else "Todos tus PDF", Modifier.padding(top = 7.dp)) }
                     items(sorted, key = { it.uri }) { document ->
                         DocumentCard(document, model, true, { rename = document }, { details = document }, { share = document })
                     }
-                } else if (query.isNotBlank()) {
-                    item { Text("No se encontraron PDF con ese nombre.", Modifier.padding(vertical = 20.dp)) }
+                } else if (query.isNotBlank() || onlyFavorites && documents.isNotEmpty()) {
+                    item {
+                        Text(if (query.isNotBlank()) "No se encontraron PDF con ese nombre." else "Todavía no tienes PDF favoritos.",
+                            Modifier.padding(vertical = 20.dp))
+                    }
                 }
             }
             ExtendedFloatingActionButton(
@@ -143,6 +149,10 @@ private fun DocumentCard(document: Document, model: LectorViewModel, showMenu: B
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
                 if (showMenu) {
+                    IconButton(onClick = { model.toggleFavorite(document) }) {
+                        Icon(if (document.favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            if (document.favorite) "Quitar de favoritos" else "Marcar como favorito")
+                    }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Opciones de ${document.name}") }
                         DropdownMenu(menu, { menu = false }) {

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,7 +23,8 @@ data class Document(
     val zoom: Float = 1f,
     val horizontal: Float = 0.5f,
     val savedCopy: String? = null,
-    val formData: String = "{}"
+    val formData: String = "{}",
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false
 )
 
 @Entity(tableName = "bookmarks", primaryKeys = ["uri", "page"])
@@ -54,6 +57,7 @@ interface LibraryDao {
     suspend fun progress(uri: String, page: Int, scroll: Float, zoom: Float, horizontal: Float)
     @Query("UPDATE documents SET name = :name WHERE uri = :uri") suspend fun rename(uri: String, name: String)
     @Query("UPDATE documents SET recent = 0 WHERE uri = :uri") suspend fun hide(uri: String)
+    @Query("UPDATE documents SET favorite = 1 - favorite WHERE uri = :uri") suspend fun toggleFavorite(uri: String)
     @Query("UPDATE documents SET savedCopy = :copy, formData = :formData WHERE uri = :uri") suspend fun saveCopy(uri: String, copy: String, formData: String)
     @Query("SELECT * FROM bookmarks WHERE uri = :uri ORDER BY page") fun bookmarks(uri: String): Flow<List<Bookmark>>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun bookmark(bookmark: Bookmark)
@@ -63,7 +67,13 @@ interface LibraryDao {
     @Query("DELETE FROM annotations WHERE id = :id") suspend fun deleteAnnotation(id: String)
 }
 
-@Database(entities = [Document::class, Bookmark::class, Annotation::class], version = 1)
+internal val addFavorites = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE documents ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [Document::class, Bookmark::class, Annotation::class], version = 2)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
 }
