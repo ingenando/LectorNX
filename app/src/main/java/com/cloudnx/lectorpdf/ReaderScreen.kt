@@ -73,7 +73,9 @@ private enum class ReaderAction(val label: String, val icon: ImageVector, val ma
     STRIKE("Tachar", Icons.Default.FormatStrikethrough, "strike"),
     NOTE("Nota", Icons.Default.AddComment),
     FREE_TEXT("Texto libre", Icons.Default.Title),
-    NIGHT("Noche", Icons.Default.DarkMode);
+    NIGHT("Noche", Icons.Default.DarkMode),
+    DRAW("Dibujo", Icons.Default.Draw),
+    ERASE("Borrador", Icons.Default.AutoFixOff);
 
     val placesAnnotation: Boolean get() = this == NOTE || this == FREE_TEXT
 }
@@ -374,6 +376,15 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 target = target, notes = byPage, search = hitsByPage, activeHit = selectedHit, selection = selectedPages,
                 firstSelectedPage = selection.firstOrNull()?.page, lastSelectedPage = selection.lastOrNull()?.page, draft = draft,
                 canSelect = session.info.rights.copy && tool?.placesAnnotation != true && draft == null,
+                inkMode = when (tool) {
+                    ReaderAction.DRAW -> InkMode.DRAW
+                    ReaderAction.ERASE -> InkMode.ERASE
+                    else -> null
+                },
+                onStroke = { index, mode, points ->
+                    if (mode == InkMode.DRAW) model.addStroke(index, "ink", listOf(points))
+                    else model.eraseAt(index, points)
+                },
                 onProgress = { progress -> latestProgress = progress; page = progress.page },
                 onJumpConsumed = { token -> if (target?.token == token) target = null },
                 onTransform = { amount, dx, focalX ->
@@ -426,6 +437,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                             tool = null
                         }
                         colorPicker != null -> Unit
+                        tool == ReaderAction.ERASE -> model.eraseAt(index, listOf(point))
+                        tool == ReaderAction.DRAW -> Unit
                         note != null -> entry = Entry(index, point, existing = note, textMode = note.kind == "text")
                         link != null -> openLink(link.target)
                         selection.isNotEmpty() -> selection = emptyList()
@@ -499,6 +512,13 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                                 else markOrArm(action, prefs.underline.argb)
                             ReaderAction.NOTE, ReaderAction.FREE_TEXT -> placeNoteOrText(action)
                             ReaderAction.NIGHT -> toggleNight()
+                            ReaderAction.DRAW, ReaderAction.ERASE -> {
+                                if (session.info.rights.annotate) {
+                                    val next = action.takeUnless { tool == it }
+                                    clearSelection()
+                                    tool = next
+                                } else model.notice("El PDF restringe las anotaciones.")
+                            }
                         }
                     }
                 }
@@ -547,6 +567,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 val label = when (note.kind) {
                     "note" -> "Nota"
                     "text" -> "Texto"
+                    "ink" -> "Dibujo"
+                    "signature" -> "Firma manuscrita"
                     "underline" -> "Subrayado"
                     "strike" -> "Tachado"
                     else -> "Resaltado"

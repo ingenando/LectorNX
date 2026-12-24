@@ -3,6 +3,7 @@ package com.cloudnx.lectorpdf
 import android.app.Application
 import android.net.Uri
 import android.util.LruCache
+import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
@@ -226,6 +227,20 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         changeAnnotation(annotation)
     }
 
+    fun addStroke(page: Int, kind: String, strokes: List<List<Offset>>) {
+        val session = reader.value?.session ?: return
+        if (!session.info.rights.annotate || strokes.none { it.size >= 2 }) return
+        val color = if (kind == "signature") 0xff223c78.toInt() else preferences.value.underline.argb
+        changeAnnotation(Annotation(UUID.randomUUID().toString(), session.document.uri, page, kind, color,
+            encodeStrokes(strokes), size = if (kind == "signature") 2.4f else 2.0f, auto = preferences.value.autoSave))
+    }
+    fun eraseAt(page: Int, points: List<Offset>) {
+        val current = reader.value ?: return
+        if (!current.session.info.rights.annotate) return
+        val erased = current.annotations.filter { it.page == page && points.any { point -> it.hitForErase(point, .014f) } }
+        removeAnnotations(erased)
+    }
+
     fun changeAnnotation(value: Annotation) {
         val current = reader.value ?: return
         val key = current.session.document.uri
@@ -235,10 +250,14 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (value.auto) viewModelScope.launch { repository.dao.annotate(value) }
     }
-    fun removeAnnotation(value: Annotation) {
-        drafts[value.uri]?.remove(value.id)
-        reader.update { it?.copy(annotations = it.annotations.filterNot { note -> note.id == value.id }) }
-        if (value.auto) viewModelScope.launch { repository.dao.deleteAnnotation(value.id) }
+    fun removeAnnotation(value: Annotation) = removeAnnotations(listOf(value))
+
+    private fun removeAnnotations(values: List<Annotation>) {
+        if (values.isEmpty()) return
+        for (value in values) drafts[value.uri]?.remove(value.id)
+        val ids = values.map(Annotation::id).toSet()
+        reader.update { current -> current?.copy(annotations = current.annotations.filterNot { it.id in ids }) }
+        viewModelScope.launch { for (value in values) if (value.auto) repository.dao.deleteAnnotation(value.id) }
     }
 
     fun changeField(name: String, values: List<String>) {

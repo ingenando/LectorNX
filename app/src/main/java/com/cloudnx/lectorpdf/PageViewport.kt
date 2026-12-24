@@ -89,7 +89,7 @@ fun PageViewport(
     reading: Reading, zoom: Float, horizontal: Float,
     target: PageJump?, notes: Map<Int, List<Annotation>>, search: Map<Int, List<Selection>>,
     activeHit: Selection?, selection: Map<Int, Selection>, firstSelectedPage: Int?, lastSelectedPage: Int?,
-    draft: TextDraft?, canSelect: Boolean,
+    draft: TextDraft?, canSelect: Boolean, inkMode: InkMode?, onStroke: (Int, InkMode, List<Offset>) -> Unit,
     onProgress: (Progress) -> Unit, onJumpConsumed: (Long) -> Unit, onTransform: (scale: Float, horizontalDelta: Float, focalX: Float) -> Unit, onDouble: () -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
     onMoveText: (Offset) -> Unit,
@@ -184,7 +184,8 @@ fun PageViewport(
                         notes = notes[index].orEmpty(), matches = search[index].orEmpty(),
                         active = activeHit?.takeIf { it.page == index }, selection = selection[index],
                         startHandle = index == firstSelectedPage, endHandle = index == lastSelectedPage,
-                        draft = draft?.takeIf { it.page == index }, canSelect = canSelect, onTap = { onTap(index, it) },
+                        draft = draft?.takeIf { it.page == index }, canSelect = canSelect && inkMode == null,
+                        inkMode = inkMode, onStroke = { mode, points -> onStroke(index, mode, points) }, onTap = { onTap(index, it) },
                         onDouble = onDouble, onSelect = onSelect, onSelectionFinished = onSelectionFinished,
                         onAdjustSelection = onAdjustSelection, onMoveText = onMoveText,
                         onPan = { dx, dy -> transform(1f, dx, .5f); panVertically(dy) })
@@ -265,7 +266,8 @@ private fun PageSurface(
     model: LectorViewModel, session: ReaderSession, index: Int, modifier: Modifier, drawnWidth: Float,
     reading: Reading, horizontal: Float, zoom: Float, notes: List<Annotation>, matches: List<Selection>, active: Selection?,
     selection: Selection?, startHandle: Boolean, endHandle: Boolean, draft: TextDraft?,
-    canSelect: Boolean, onTap: (Offset) -> Unit, onDouble: () -> Unit,
+    canSelect: Boolean, inkMode: InkMode?, onStroke: (InkMode, List<Offset>) -> Unit,
+    onTap: (Offset) -> Unit, onDouble: () -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
     onMoveText: (Offset) -> Unit, onPan: (Float, Float) -> Unit
 ) {
@@ -312,6 +314,8 @@ private fun PageSurface(
     val adjustSelection by rememberUpdatedState(onAdjustSelection)
     val pan by rememberUpdatedState(onPan)
     val moveText by rememberUpdatedState(onMoveText)
+    val finishStroke by rememberUpdatedState(onStroke)
+    val stroke = remember(index, inkMode) { mutableStateListOf<Offset>() }
 
     fun origin(container: Float, page: Float, position: Float): Float =
         if (container >= page) (container - page) / 2f else (container - page) * position
@@ -435,6 +439,22 @@ private fun PageSurface(
                     if (!moved) load.cancel()
                 }
             }
+        }
+        .pointerInput(index, inkMode) {
+            if (inkMode == null) return@pointerInput
+            fun normalized(at: Offset): Offset {
+                val left = origin(size.width.toFloat(), width, horizontalState)
+                return Offset(((at.x - left) / width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f))
+            }
+            detectDragGestures(
+                onDragStart = { pointer -> stroke.clear(); stroke.add(normalized(pointer)) },
+                onDragEnd = { if (stroke.size > 1) finishStroke(inkMode, stroke.toList()); stroke.clear() },
+                onDragCancel = { stroke.clear() }
+            ) { change, _ ->
+                change.consume()
+                val point = normalized(change.position)
+                if (stroke.lastOrNull()?.let { (it - point).getDistance() > .0004f } != false) stroke.add(point)
+            }
         }) {
         val filtered = remember(reading) { reading.filter() }
         val focusColor = MaterialTheme.colorScheme.primary
@@ -469,6 +489,16 @@ private fun PageSurface(
                 }
                 if (startHandle) handle(it.firstBox.left, it.firstBox.bottom)
                 if (endHandle) handle(it.lastBox.right, it.lastBox.bottom)
+            }
+            if (stroke.isNotEmpty()) {
+                val tint = if (inkMode == InkMode.ERASE) focusColor.copy(alpha = .45f) else focusColor
+                for (index in 1 until stroke.size) {
+                    val from = stroke[index - 1]
+                    val to = stroke[index]
+                    drawLine(tint, Offset(left + from.x * drawnWidth, from.y * height),
+                        Offset(left + to.x * drawnWidth, to.y * height),
+                        strokeWidth = if (inkMode == InkMode.ERASE) 12.dp.toPx() else 2.dp.toPx())
+                }
             }
             if (draft != null) {
                 val box = draft.bounds(dimensions)

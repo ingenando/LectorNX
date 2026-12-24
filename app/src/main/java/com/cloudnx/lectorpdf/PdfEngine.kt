@@ -368,7 +368,8 @@ object PdfEngine {
                 if (annotation.page !in 0 until pdf.numberOfPages) continue
                 val page = pdf.getPage(annotation.page)
                 val boxes = annotation.boxes().filter(Box::valid)
-                if (boxes.isEmpty()) continue
+                val strokes = if (annotation.kind == "ink" || annotation.kind == "signature") annotation.strokes() else emptyList()
+                if (boxes.isEmpty() && strokes.isEmpty()) continue
                 val rgb = floatArrayOf(Color.red(annotation.color) / 255f, Color.green(annotation.color) / 255f, Color.blue(annotation.color) / 255f)
                 val pdfColor = PDColor(rgb, PDDeviceRGB.INSTANCE)
                 val result = when (annotation.kind) {
@@ -380,6 +381,18 @@ object PdfEngine {
                         constructAppearances(pdf)
                     }
                     "text" -> freeText(pdf, page, boxes.first(), annotation)
+                    "ink", "signature" -> PDAnnotationMarkup().apply {
+                        val dimensions = size(page)
+                        cosObject.setName(COSName.SUBTYPE, "Ink")
+                        rectangle = rect(page, strokeBounds(strokes, annotation.size / dimensions.width, annotation.size / dimensions.height))
+                        color = pdfColor
+                        borderStyle = PDBorderStyleDictionary().apply { width = annotation.size }
+                        inkList = strokes.map { stroke ->
+                            stroke.flatMap { point -> pdfPoint(page, point.x, point.y).let { listOf(it.x, it.y) } }.toFloatArray()
+                        }.toTypedArray()
+                        contents = if (annotation.kind == "signature") "Firma manuscrita" else "Dibujo"
+                        constructAppearances(pdf)
+                    }
                     else -> {
                         val subtype = when (annotation.kind) {
                             "underline" -> PDAnnotationTextMarkup.SUB_TYPE_UNDERLINE

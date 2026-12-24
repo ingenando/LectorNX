@@ -3,6 +3,7 @@ package com.cloudnx.lectorpdf
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.text.StaticLayout
 import android.text.TextPaint
 import kotlin.math.roundToInt
@@ -15,6 +16,21 @@ internal fun annotationColor(color: Int, night: Boolean): Int {
 fun Canvas.drawAnnotations(notes: List<Annotation>, dimensions: PageSize, left: Float, width: Float, height: Float, night: Boolean = false) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     for (mark in notes) {
+        if (mark.kind == "ink" || mark.kind == "signature") {
+            paint.color = annotationColor(mark.color, night)
+            paint.strokeWidth = (mark.size * width / dimensions.width).coerceAtLeast(1f)
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            for (stroke in mark.strokes()) {
+                val path = Path()
+                path.moveTo(left + stroke.first().x * width, stroke.first().y * height)
+                for (point in stroke.drop(1)) path.lineTo(left + point.x * width, point.y * height)
+                drawPath(path, paint)
+            }
+            paint.style = Paint.Style.FILL
+            continue
+        }
         for (box in mark.boxes()) {
             if (!box.valid()) continue
             val x = left + box.left * width

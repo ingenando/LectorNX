@@ -26,3 +26,7 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 - Ajustes → Lectura permite activar doble página en horizontal. Funciona en lectura continua y por página. Los saltos, el zoom y la posición se conservan al cambiar de orientación.
 - La biblioteca permite marcar cada PDF como favorito y filtrar los favoritos. Room migra de la versión 1 a la 2 con una columna adicional para conservar documentos, progreso, formularios, marcadores y anotaciones.
 - La variante QA 1.2 usa el identificador `com.cloudnx.lectorpdf.pruebas`. Los APK de comprobación intermedios se reservan para validación y la entrega incluye un solo APK final.
+
+## Bloque 3
+
+- Dibujo y Borrador están en la barra del lector. Los trazos se guardan con coordenadas relativas a la página y se adhieren al PDF al mover o ampliar la vista. El PDF exportado conserva el dibujo como una anotación Ink.
