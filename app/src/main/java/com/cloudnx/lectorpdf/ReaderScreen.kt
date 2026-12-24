@@ -178,6 +178,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         clearSelection()
     }
     fun markOrArm(action: ReaderAction, color: Int) {
+        if (!session.info.rights.annotate) { model.notice("El PDF restringe las anotaciones."); return }
         val kind = action.markup ?: return
         if (selection.isNotEmpty()) mark(kind, color)
         else {
@@ -223,6 +224,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         }
     }
     fun placeNoteOrText(action: ReaderAction) {
+        if (!session.info.rights.annotate) { model.notice("El PDF restringe las anotaciones."); return }
         val selected = selection.firstOrNull { it.page == page } ?: selection.firstOrNull()
         if (action == ReaderAction.NOTE && selected != null) {
             entry = Entry(selected.page, Offset(selected.bounds.left, selected.bounds.top))
@@ -329,7 +331,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                             onClick = { close(); panel = "outline" }, leadingIcon = { Icon(Icons.Default.List, null) })
                         DropdownMenuItem(text = { Text("Anotaciones") }, onClick = { close(); panel = "notes" },
                             leadingIcon = { Icon(Icons.Default.StickyNote2, null) })
-                        if (session.info.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Modo formulario") },
+                        if (session.info.rights.fill && session.info.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Modo formulario") },
                             onClick = { close(); panel = "form" }, leadingIcon = { Icon(Icons.Default.EditNote, null) })
                         DropdownMenuItem(text = { Text("Exportar copia con anotaciones") },
                             onClick = { close(); panel = "annotatedExport" }, leadingIcon = { Icon(Icons.Default.SaveAlt, null) })
@@ -350,7 +352,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     IconButton(onClick = ::toggleSearch) { Icon(Icons.Default.Close, "Cerrar búsqueda") }
                 }
             }
-            if (session.info.fields.isNotEmpty() && !searching) {
+            if (session.info.rights.fill && session.info.fields.isNotEmpty() && !searching) {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.EditNote, null, Modifier.size(20.dp))
@@ -367,7 +369,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 model = model, session = session, single = prefs.single, reading = prefs.reading, zoom = zoom, horizontal = horizontal,
                 target = target, notes = byPage, search = hitsByPage, activeHit = selectedHit, selection = selectedPages,
                 firstSelectedPage = selection.firstOrNull()?.page, lastSelectedPage = selection.lastOrNull()?.page, draft = draft,
-                canSelect = tool?.placesAnnotation != true && draft == null,
+                canSelect = session.info.rights.copy && tool?.placesAnnotation != true && draft == null,
                 onProgress = { progress -> latestProgress = progress; page = progress.page },
                 onTransform = { amount, dx, focalX ->
                     val next = (zoom * amount).coerceIn(1f, 4f)

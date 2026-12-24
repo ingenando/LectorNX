@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -114,6 +115,7 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
     val prefs by model.preferences.collectAsStateWithLifecycle()
     val screen by model.screen.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
+    val passwordRequest by model.passwordRequest.collectAsStateWithLifecycle()
     val active by model.reader.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val dark = prefs.appearance == Appearance.DARK || prefs.appearance == Appearance.AMOLED ||
@@ -176,6 +178,24 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
                         Screen.TOOLS -> ToolsScreen(model)
                     }
                 }
+            }
+            passwordRequest?.let { request ->
+                var password by remember(request) { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = model::dismissPassword,
+                    title = { Text("PDF protegido") },
+                    text = {
+                        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
+                            label = { Text("Contraseña") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            isError = request.rejected,
+                            supportingText = if (request.rejected) ({ Text("La contraseña es incorrecta.") }) else null)
+                    },
+                    confirmButton = { Button(onClick = { val entered = password; password = ""; model.submitPassword(entered) },
+                        enabled = password.isNotEmpty()) { Text("Abrir") } },
+                    dismissButton = { TextButton(onClick = model::dismissPassword) { Text("Cancelar") } }
+                )
             }
             busy?.let { label ->
                 Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {

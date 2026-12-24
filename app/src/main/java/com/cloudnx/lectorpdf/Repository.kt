@@ -119,13 +119,13 @@ class PdfRepository(private val app: Application) {
         Source(uri, file, knownName, file.length())
     }
 
-    suspend fun open(uri: Uri, flags: Int): ReaderSession = withContext(Dispatchers.IO) {
+    suspend fun open(uri: Uri, flags: Int, password: String = ""): ReaderSession = withContext(Dispatchers.IO) {
         retain(uri, flags)
         val old = dao.find(uri.toString())
         val source = source(uri, old?.originalName, durable = true)
         var preview = source
         try {
-            val (file, info) = PdfEngine.inspect(source.file, key(uri.toString())) {
+            val (file, info) = PdfEngine.inspect(source.file, key(uri.toString()), password) {
                 transient.mkdirs()
                 File.createTempFile("lectura-", ".pdf", transient)
             }
@@ -218,6 +218,7 @@ class PdfRepository(private val app: Application) {
         session: ReaderSession, destination: Uri, name: String, annotations: List<Annotation>,
         fields: Map<String, List<String>>, flatten: Boolean
     ) = withContext(Dispatchers.IO) {
+        require(session.info.rights.export) { "El PDF restringe la exportación de copias editadas." }
         require(!sameDocument(destination, session.source.uri)) { "Elige un nombre nuevo para conservar el PDF original." }
         copies.mkdirs()
         val output = File.createTempFile("copia-", ".pdf", copies)
@@ -245,6 +246,7 @@ class PdfRepository(private val app: Application) {
     suspend fun shareAnnotated(
         session: ReaderSession, annotations: List<Annotation>, fields: Map<String, List<String>>
     ): PreparedShare = withContext(Dispatchers.IO) {
+        require(session.info.rights.export) { "El PDF restringe la exportación de copias editadas." }
         val folder = newShareFolder()
         val base = session.document.originalName.removeSuffix(".pdf").take(100)
         val output = File(folder, safeName("$base - anotado.pdf"))

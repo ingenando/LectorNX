@@ -53,7 +53,15 @@ data class FormField(
     val options: List<FieldOption>, val readOnly: Boolean, val multiple: Boolean = false,
     val editableChoice: Boolean = false, val maxLength: Int = 0
 )
-data class PdfInfo(val sizes: List<PageSize>, val outline: List<Outline>, val fields: List<FormField>, val links: Map<Int, List<PdfLink>> = emptyMap())
+data class PdfRights(
+    val copy: Boolean = true, val annotate: Boolean = true, val fill: Boolean = true, val print: Boolean = true
+) {
+    val export: Boolean get() = copy && (annotate || fill)
+}
+data class PdfInfo(
+    val sizes: List<PageSize>, val outline: List<Outline>, val fields: List<FormField>,
+    val links: Map<Int, List<PdfLink>> = emptyMap(), val rights: PdfRights = PdfRights()
+)
 data class Glyph(val start: Int, val end: Int, val line: Int, val box: Box)
 data class Selection(
     val page: Int, val text: String, val boxes: List<Box>, val bounds: Box,
@@ -82,7 +90,8 @@ data class PageText(val text: String, val glyphs: List<Glyph>) {
 }
 
 object PdfEngine {
-    fun open(file: File): PDDocument = PDDocument.load(file, MemoryUsageSetting.setupMixed(24L * 1024 * 1024))
+    fun open(file: File, password: String = ""): PDDocument =
+        PDDocument.load(file, password, MemoryUsageSetting.setupMixed(24L * 1024 * 1024))
     fun pageSizes(file: File): List<PageSize> = open(file).use { pdf ->
         require(pdf.numberOfPages > 0) { "El PDF no contiene páginas." }
         pdf.pages.map { size(it) }
@@ -110,7 +119,7 @@ object PdfEngine {
         return changed
     }
 
-    fun inspect(file: File, owner: String, previewFile: () -> File): Pair<File, PdfInfo> = open(file).use { pdf ->
+    fun inspect(file: File, owner: String, password: String = "", previewFile: () -> File): Pair<File, PdfInfo> = open(file, password).use { pdf ->
         require(pdf.numberOfPages > 0) { "El PDF no contiene páginas." }
         val targets = PdfTargets(pdf)
         val outline = mutableListOf<Outline>()
@@ -127,10 +136,16 @@ object PdfEngine {
         }
         pdf.documentCatalog.documentOutline?.let { walk(it, 0) }
         val fields = pdf.documentCatalog.acroForm?.fieldTree?.filterIsInstance<PDTerminalField>()?.map(::field).orEmpty()
-        val info = PdfInfo(pdf.pages.map(::size), outline, fields, targets.links())
-        val preview = if (removeOwnedAnnotations(pdf, owner)) {
+        val rights = pdf.currentAccessPermission.let {
+            PdfRights(it.canExtractContent(), it.canModifyAnnotations(), it.canFillInForm(), it.canPrint())
+        }
+        val info = PdfInfo(pdf.pages.map(::size), outline, fields, targets.links(), rights)
+        val ownedAnnotationsRemoved = removeOwnedAnnotations(pdf, owner)
+        val preview = if (pdf.isEncrypted || ownedAnnotationsRemoved) {
             val clean = previewFile()
             try {
+                // PdfRenderer on older Android versions needs a private, readable session copy.
+                if (pdf.isEncrypted) pdf.setAllSecurityToBeRemoved(true)
                 pdf.save(clean)
                 clean
             } catch (failure: Exception) {

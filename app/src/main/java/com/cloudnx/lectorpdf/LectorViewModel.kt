@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,7 @@ data class ToolState(
     val images: List<Source> = emptyList()
 )
 data class Notice(val message: String, val image: Uri? = null)
+data class PdfPasswordRequest(val uri: Uri, val flags: Int, val rejected: Boolean)
 data class SearchState(val query: String = "", val results: List<Selection> = emptyList(), val running: Boolean = false)
 
 class LectorViewModel(app: Application) : AndroidViewModel(app) {
@@ -44,6 +46,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val tool = MutableStateFlow(ToolState())
     val search = MutableStateFlow(SearchState())
     val cache = MutableStateFlow(0L)
+    val passwordRequest = MutableStateFlow<PdfPasswordRequest?>(null)
     private val noticeQueue = Channel<Notice>(Channel.UNLIMITED)
     val notices = noticeQueue.receiveAsFlow()
     private var readerObserver: Job? = null
@@ -108,8 +111,20 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         screen.value = returnedTo.removeLastOrNull() ?: Screen.LIBRARY
     }
 
-    fun open(uri: Uri, flags: Int = 0) = action("Abriendo PDF…") {
-        val session = repository.open(uri, flags)
+    fun open(uri: Uri, flags: Int = 0) = openDocument(uri, flags, "")
+    fun dismissPassword() { passwordRequest.value = null }
+    fun submitPassword(password: String) {
+        val request = passwordRequest.value ?: return
+        openDocument(request.uri, request.flags, password)
+    }
+
+    private fun openDocument(uri: Uri, flags: Int, password: String) = action("Abriendo PDF…") {
+        passwordRequest.value = null
+        val session = try { repository.open(uri, flags, password) }
+        catch (_: InvalidPasswordException) {
+            passwordRequest.value = PdfPasswordRequest(uri, flags, rejected = password.isNotEmpty())
+            return@action
+        }
         val previous = reader.value
         val progress = lastPosition[session.document.uri]
         val restored = if (progress == null) session else session.copy(document = session.document.copy(
@@ -176,6 +191,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectAll(ready: (List<Selection>) -> Unit) = action("Seleccionando texto…") {
         val current = reader.value ?: return@action
+        if (!current.session.info.rights.copy) { notice("El PDF restringe copiar texto."); return@action }
         val selection = withContext(Dispatchers.IO) { PdfEngine.selectAll(current.session.source.file) }
         if (selection.isEmpty()) notice("Este PDF no tiene texto seleccionable.")
         else ready(selection)
@@ -201,7 +217,9 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun draftAnnotations(id: String) = drafts[id]?.values?.toList().orEmpty()
     fun annotate(page: Int, kind: String, boxes: List<Box>, color: Int, note: String = "", size: Float = 14f) {
-        val id = reader.value?.session?.document?.uri ?: return
+        val session = reader.value?.session ?: return
+        if (!session.info.rights.annotate) { notice("El PDF restringe las anotaciones."); return }
+        val id = session.document.uri
         val geometry = boxes.joinToString(";") { "${it.left},${it.top},${it.right},${it.bottom}" }
         val annotation = Annotation(UUID.randomUUID().toString(), id, page, kind, color, geometry, note, size, preferences.value.autoSave)
         changeAnnotation(annotation)
@@ -222,7 +240,11 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         if (value.auto) viewModelScope.launch { repository.dao.deleteAnnotation(value.id) }
     }
 
-    fun changeField(name: String, values: List<String>) { reader.update { it?.copy(form = it.form + (name to values)) } }
+    fun changeField(name: String, values: List<String>) {
+        reader.update { current ->
+            if (current?.session?.info?.rights?.fill == true) current.copy(form = current.form + (name to values)) else current
+        }
+    }
 
     fun export(destination: Uri, name: String, flatten: Boolean, form: Boolean) {
         val current = reader.value ?: return
@@ -247,6 +269,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun shareImages(session: ReaderSession, pages: List<Int>, ready: (PreparedShare) -> Unit) =
         action(if (pages.size == 1) "Generando imagen…" else "Generando ${pages.size} imágenes…") {
+            if (!session.info.rights.copy) { notice("El PDF restringe copiar páginas como imagen."); return@action }
             ready(repository.shareImages(session, pages, preferences.value.dpi, pageAnnotations(session)))
         }
 
@@ -255,6 +278,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveImages(session: ReaderSession, pages: List<Int>) =
         action(if (pages.size == 1) "Guardando imagen…" else "Guardando ${pages.size} imágenes…") {
+            if (!session.info.rights.copy) { notice("El PDF restringe copiar páginas como imagen."); return@action }
             val notes = pageAnnotations(session)
             val dpi = preferences.value.dpi
             val saved = pages.distinct().sorted().map { page ->
