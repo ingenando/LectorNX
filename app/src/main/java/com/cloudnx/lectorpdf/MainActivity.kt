@@ -241,7 +241,7 @@ private fun MainNavigation(screen: Screen, select: (Screen) -> Unit, openPdf: ()
 @Composable
 private fun NavDestination(icon: ImageVector, label: String, selected: Boolean, click: () -> Unit) {
     val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.width(76.dp).clickable(onClick = click).padding(vertical = 8.dp),
+    Column(Modifier.weight(1f).clickable(onClick = click).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, label, tint = color, modifier = Modifier.size(24.dp))
         Text(label, color = color, style = MaterialTheme.typography.labelSmall)

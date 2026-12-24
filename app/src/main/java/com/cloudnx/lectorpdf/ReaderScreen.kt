@@ -568,6 +568,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         toolbarVisible = true
                         markOrArm(palette, color.argb)
                     }
+                    selection.isNotEmpty() -> Spacer(Modifier.height(2.dp))
                     else -> ReaderTools(tool, prefs.reading == Reading.NIGHT) { action ->
                         when (action) {
                             ReaderAction.HIGHLIGHT, ReaderAction.UNDERLINE -> {
