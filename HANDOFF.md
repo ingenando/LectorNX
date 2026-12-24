@@ -59,3 +59,4 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 - Se compiló la variante QA con Gradle. Se verificaron el identificador independiente `com.cloudnx.lectorpdf.pruebas`, versión 1.2-pruebas, código 3, Android mínimo 26, alineación de 16 KB y firma v2/v3. La clave de la edición de prueba se conserva fuera de Git.
 - Gradle completó `:app:assembleQa :app:lintQa`. Android Lint informó cero errores y 16 advertencias.
+- Se publicó un único APK firmado en la rama privada `entrega/v1.2-pruebas`. GitHub devolvió HTTP 401 al cargarlo en Releases. El enlace de descarga de README.md apunta al commit del APK.
