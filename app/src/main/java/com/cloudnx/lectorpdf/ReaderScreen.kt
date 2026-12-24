@@ -461,21 +461,6 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     }
                 }
             )
-            if (selection.isNotEmpty()) {
-                Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                    FilledTonalIconButton(onClick = { selectionMenu = true }) {
-                        Icon(Icons.Default.MoreHoriz, "Acciones de selección")
-                    }
-                    DropdownMenu(selectionMenu, { selectionMenu = false }, properties = PopupProperties(focusable = false)) {
-                        fun close(action: () -> Unit) { selectionMenu = false; action() }
-                        DropdownMenuItem({ Text("Copiar") }, { close(::copySelection) })
-                        DropdownMenuItem({ Text("Seleccionar todo") }, { close(::selectDocument) })
-                        DropdownMenuItem({ Text("Subrayar") }, { close { mark("underline", prefs.underline.argb) } })
-                        DropdownMenuItem({ Text("Buscar") }, { close(::findSelection) })
-                        DropdownMenuItem({ Text("Compartir texto") }, { close(::shareSelection) })
-                    }
-                }
-            }
             if (linkHistory.isNotEmpty()) {
                 FilledTonalIconButton(onClick = ::returnFromLink, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver al punto anterior del PDF")
@@ -500,20 +485,22 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         ) {
             ReaderBar {
                 if (selection.isNotEmpty() && palette == null && editing == null) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { mark("highlight", prefs.highlight.argb) }) { Text("Resaltar") }
-                        TextButton(onClick = { mark("underline", prefs.underline.argb) }) { Text("Subrayar") }
-                        TextButton(onClick = { placeNoteOrText(ReaderAction.NOTE) }) { Text("Nota") }
-                        TextButton(onClick = {
-                            try {
-                                clipboard.setText(AnnotatedString(selection.joinToString("\n\n") { it.text }))
-                                clearSelection(); model.notice("Texto copiado.")
-                            } catch (_: RuntimeException) { model.notice("Selecciona un fragmento más corto para copiarlo.") }
-                        }) { Text("Copiar") }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SelectionAction(Icons.Default.Comment, "Nota") { placeNoteOrText(ReaderAction.NOTE) }
+                            SelectionAction(Icons.Default.Highlight, "Resaltar") { mark("highlight", prefs.highlight.argb) }
+                            SelectionAction(Icons.Default.FormatUnderlined, "Subrayar") { mark("underline", prefs.underline.argb) }
+                            SelectionAction(Icons.Default.StrikethroughS, "Tachar") { mark("strike", prefs.underline.argb) }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ActionRow(Icons.Default.ContentCopy, "Copiar texto") { copySelection() }
+                        ActionRow(Icons.Default.SelectAll, "Seleccionar todo") { selectDocument() }
+                        ActionRow(Icons.Default.Search, "Buscar selección") { findSelection() }
+                        ActionRow(Icons.Default.Share, "Compartir texto") { shareSelection() }
                     }
                 }
-                if (palette == null && editing == null && total > 1) {
+                if (selection.isEmpty() && palette == null && editing == null && total > 1) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${page + 1}", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -814,4 +801,13 @@ private fun NoteDialog(entry: Entry, prefs: Preferences, dismiss: () -> Unit,
                 TextButton(onClick = dismiss) { Text("Cancelar") }
             }
         })
+}
+
+@Composable
+private fun SelectionAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, click: () -> Unit) {
+    Column(Modifier.width(72.dp).clickable(onClick = click).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, label, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.onSurface)
+        Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
+    }
 }
