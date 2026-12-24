@@ -34,6 +34,7 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.MERGE -> Icons.Default.MergeType
     ToolMode.EXTRACT -> Icons.Default.CallSplit
     ToolMode.ROTATE -> Icons.Default.RotateRight
+    ToolMode.SPLIT -> Icons.Default.ContentCut
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
     ToolMode.IMAGE_TO_PDF -> Icons.Default.PictureAsPdf
 }
@@ -47,6 +48,7 @@ fun ToolActions(open: (ToolMode) -> Unit) {
                 ToolMode.MERGE -> "Combina documentos en el orden que elijas."
                 ToolMode.EXTRACT -> "Crea un PDF con las páginas seleccionadas."
                 ToolMode.ROTATE -> "Cambia la orientación de una o varias páginas."
+                ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
                 ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
                 ToolMode.IMAGE_TO_PDF -> "Crea un PDF con una imagen por página."
             }
@@ -68,12 +70,32 @@ fun ToolsScreen(model: LectorViewModel) {
         if (uri != null) model.runTool(uri)
     }
 
+    var partLength by remember(mode, state.files) { mutableStateOf("1") }
+    val latestPartLength by rememberUpdatedState(partLength.toIntOrNull())
+    val archive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) latestPartLength?.let { model.splitPdf(uri, it) }
+    }
+
     Column(Modifier.fillMaxSize()) {
         TopHeading(mode?.label ?: "Herramientas", model::back)
         if (mode == null) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionLabel("Editar PDF")
                 ToolActions(model::changeTool)
+            }
+        } else if (mode == ToolMode.SPLIT) {
+            val count = state.files.singleOrNull()?.sizes?.size ?: 0
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                FilledTonalButton(onClick = { open.launch(pdfPicker()) }) { Text(if (count == 0) "Elegir PDF" else "Cambiar PDF") }
+                state.files.singleOrNull()?.let { Text(it.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                if (count > 1) {
+                    val length = partLength.toIntOrNull()?.takeIf { it in 1 until count }
+                    OutlinedTextField(partLength, { partLength = it }, label = { Text("Páginas por archivo") },
+                        supportingText = { Text(length?.let { "${1 + (count - 1) / it} archivos PDF en el ZIP" } ?: "Usa un número de 1 a ${count - 1}.") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true, isError = length == null)
+                    Button(onClick = { archive.launch(mode.filename) }, enabled = length != null) { Text("Guardar ZIP") }
+                } else if (count == 1) Text("Elige un documento con al menos dos páginas.")
             }
         } else if (mode == ToolMode.PDF_TO_IMAGE) {
             PdfToImages(model, state) { open.launch(pdfPicker()) }
@@ -86,7 +108,7 @@ fun ToolsScreen(model: LectorViewModel) {
                 ToolMode.MERGE -> state.files.size >= 2
                 ToolMode.EXTRACT -> state.selected.isNotEmpty()
                 ToolMode.ROTATE -> state.rotations.isNotEmpty()
-                ToolMode.PDF_TO_IMAGE, ToolMode.IMAGE_TO_PDF -> false
+                else -> false
             }
             val outputPages = if (mode == ToolMode.EXTRACT) state.selected.size else pages
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

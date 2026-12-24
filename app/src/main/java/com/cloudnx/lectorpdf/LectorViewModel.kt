@@ -481,6 +481,12 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             current.copy(rotations = rotations.filterValues { it != 0 })
         }
     }
+    fun splitPdf(destination: Uri, pagesPerPart: Int) = action("Dividiendo el PDF…") {
+        val input = tool.value.files.singleOrNull() ?: return@action
+        val count = repository.splitPdf(input, destination, pagesPerPart)
+        notice("ZIP guardado · $count archivos PDF")
+    }
+
     fun runTool(destination: Uri) = action("Creando el PDF…") {
         val current = tool.value
         val mode = current.mode ?: return@action

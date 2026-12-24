@@ -33,6 +33,7 @@ enum class ToolMode(val label: String, val filename: String) {
     MERGE("Unir PDF", "PDF unidos.pdf"),
     EXTRACT("Extraer páginas", "Páginas extraídas.pdf"),
     ROTATE("Rotar páginas", "PDF rotado.pdf"),
+    SPLIT("Dividir PDF", "PDF dividido.zip"),
     PDF_TO_IMAGE("PDF a imagen", ""),
     IMAGE_TO_PDF("Imagen a PDF", "Imágenes convertidas.pdf")
 }
@@ -267,6 +268,7 @@ class PdfRepository(private val app: Application) {
 
     suspend fun executeTool(files: List<ToolFile>, destination: Uri, selection: Set<Int>, rotations: Map<Int, Int>, mode: ToolMode) =
         withContext(Dispatchers.IO) {
+            require(files.none { sameDocument(destination, it.source.uri) }) { "Elige un archivo nuevo para conservar el PDF original." }
             transient.mkdirs()
             val temp = File.createTempFile("resultado-", ".pdf", transient)
             try {
@@ -275,6 +277,17 @@ class PdfRepository(private val app: Application) {
                 count
             } finally { temp.delete() }
         }
+
+    suspend fun splitPdf(input: ToolFile, destination: Uri, pagesPerPart: Int): Int = withContext(Dispatchers.IO) {
+        require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }
+        transient.mkdirs()
+        val archive = File.createTempFile("partes-", ".zip", transient)
+        try {
+            val count = PdfEngine.open(input.source.file).use { PdfPages.split(it, archive, pagesPerPart) }
+            write(archive, destination)
+            count
+        } finally { archive.delete() }
+    }
 
     suspend fun convertImagesToPdf(images: List<Source>, destination: Uri) = withContext(Dispatchers.IO) {
         transient.mkdirs()
