@@ -7,7 +7,7 @@ Lector PDF para Android 8.0 o posterior. El proyecto usa Kotlin, Jetpack Compose
 Abre esta carpeta en Android Studio y sincroniza Gradle con el SDK de Android 37.2 y un JDK 21. El Gradle Wrapper está incluido.
 
 ```sh
-./gradlew :app:assembleQa :app:lintQa :app:testQaUnitTest
+./gradlew :app:assembleQa :app:lintQa :app:test
 ```
 
 El APK QA sin firmar se genera en `app/build/outputs/apk/qa/`. Usa el identificador `com.cloudnx.lectorpdf.pruebas`.

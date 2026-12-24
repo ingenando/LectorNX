@@ -64,9 +64,9 @@ El APK de entrega se instala como una app aparte. La validación y el estado de 
 
 ## Compilación y publicación automática
 
-El workflow **Android** compila QA en pushes y pull requests hacia `main`. Ejecuta `:app:lintQa` y `:app:testQaUnitTest` y deja el APK QA sin firmar en **Artifacts**. Si la variante carece de pruebas unitarias, Gradle indica `NO-SOURCE`. El tamaño en bytes y MiB aparece en el resumen. QA hereda R8 y la reducción de recursos de Release. [Ejecuciones de Android](https://github.com/ingenando/LectorNX/actions/workflows/android.yml).
+El workflow **Android** compila QA en pushes y pull requests hacia `main`. Ejecuta `:app:lintQa` y `:app:testQaUnitTest` y deja el APK QA sin firmar en **Artifacts**. La tarea `:app:test` ejecuta las pruebas unitarias expuestas por Gradle. Si faltan fuentes de prueba, la tarea correspondiente indica `NO-SOURCE`. El tamaño en bytes y MiB aparece en el resumen. QA hereda R8 y la reducción de recursos de Release. [Ejecuciones de Android](https://github.com/ingenando/LectorNX/actions/workflows/android.yml).
 
-Un push de etiqueta `v*` compila la variante Release, ejecuta sus tareas de lint y pruebas y firma el APK en un job separado. Ese job verifica la firma, informa el peso firmado y adjunta `Lector-NX.apk` a la GitHub Release de la etiqueta. Al repetir la ejecución, se reemplaza el asset con ese nombre. [Releases](https://github.com/ingenando/LectorNX/releases).
+Un push de etiqueta `v*` compila la variante Release, ejecuta `:app:lintRelease` y `:app:test` y firma el APK en un job separado. Ese job verifica la firma, informa el peso firmado y adjunta `Lector-NX.apk` a la GitHub Release de la etiqueta. Al repetir la ejecución, se reemplaza el asset con ese nombre. [Releases](https://github.com/ingenando/LectorNX/releases).
 
 ### Secretos de firma
 

@@ -47,7 +47,7 @@ jobs:
           ./gradlew --no-daemon --console=plain \
             ":app:assemble${BUILD_VARIANT}" \
             ":app:lint${BUILD_VARIANT}" \
-            ":app:test${BUILD_VARIANT}UnitTest"
+            :app:test
 
       - name: Medir APK
         id: apk
