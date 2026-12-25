@@ -30,6 +30,7 @@ android {
             applicationIdSuffix = ".pruebas"
             versionNameSuffix = "-pruebas"
             resValue("string", "app_name", "Lector NX Pruebas")
+            signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
     }
