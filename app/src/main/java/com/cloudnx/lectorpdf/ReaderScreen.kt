@@ -315,69 +315,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val selectedHit = search.results.getOrNull(hit)
     val selectedPages = remember(selection) { selection.associateBy(Selection::page) }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
-        if (showBars) {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 7.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a la biblioteca") }
-                Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                    Text(document.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (prefs.indicator) Text(if (columns == 2 && page + 1 < total) "Páginas ${page + 1}–${page + 2} de $total" else "Página ${page + 1} de $total",
-                        modifier = Modifier.clickable { panel = "jump" }.padding(vertical = 3.dp),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { panel = "share" }) { Icon(Icons.Default.Share, "Compartir página o PDF") }
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más opciones de lectura") }
-            }
-            if (menu) ReaderList("Opciones de lectura", { menu = false }) {
-                item { SectionLabel("Leer", Modifier.padding(start = 22.dp, top = 6.dp, bottom = 4.dp)) }
-                item { ActionRow(Icons.Default.Search, "Buscar", "Encuentra texto en este PDF") { menu = false; if (!searching) toggleSearch() } }
-                item { ActionRow(Icons.Default.Bookmarks, "Marcadores", "Páginas que guardaste") { menu = false; panel = "bookmarks" } }
-                item { ActionRow(Icons.Default.List, "Índice y miniaturas", "Explora la estructura del documento") { menu = false; panel = "outline" } }
-                item { ActionRow(Icons.Default.Numbers, "Ir a una página", "Página ${page + 1} de $total") { menu = false; panel = "jump" } }
-                item { SectionLabel("Anotar", Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
-                item { ActionRow(Icons.Default.StickyNote2, "Anotaciones", "Revisa tus notas y marcas") { menu = false; panel = "notes" } }
-                if (history.canUndo) item { ActionRow(Icons.Default.Undo, "Deshacer anotación") { menu = false; model.undoAnnotation() } }
-                if (history.canRedo) item { ActionRow(Icons.Default.Redo, "Rehacer anotación") { menu = false; model.redoAnnotation() } }
-                if (session.info.rights.fill && session.info.fields.isNotEmpty()) item {
-                    ActionRow(Icons.Default.EditNote, "Modo formulario", "Rellena los campos del PDF") { menu = false; panel = "form" }
-                }
-                item { SectionLabel("Documento", Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
-                item { ActionRow(Icons.Default.SaveAlt, "Exportar copia con anotaciones", "Crea un PDF nuevo con tus marcas") { menu = false; panel = "annotatedExport" } }
-                if (session.info.rights.print) item { ActionRow(Icons.Default.Print, "Imprimir") { menu = false; model.printReader { printPdf(context, model, it) } } }
-                item { ActionRow(Icons.Default.OpenInNew, "Abrir con…", "Elige otra aplicación") { menu = false; model.sharePdf(document) { openPdfWith(context, model, it) } } }
-                item { ActionRow(Icons.Default.Tune, "Controles de lectura", "Zoom, rotación y pantalla") { menu = false; panel = "controls" } }
-            }
-            if (searching) {
-                Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(search.query, model::search, Modifier.weight(1f), singleLine = true,
-                        placeholder = { Text("Buscar en este PDF") }, shape = MaterialTheme.shapes.medium)
-                    if (search.running) CircularProgressIndicator(Modifier.padding(horizontal = 8.dp).size(20.dp), strokeWidth = 2.dp)
-                    else Text(if (search.results.isEmpty()) "0" else "${hit + 1} de ${search.results.size}",
-                        Modifier.padding(start = 6.dp).semantics {
-                            liveRegion = LiveRegionMode.Polite
-                            stateDescription = if (search.results.isEmpty()) "Sin coincidencias"
-                            else "Coincidencia ${hit + 1} de ${search.results.size}"
-                        }, style = MaterialTheme.typography.labelSmall)
-                    IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Coincidencia anterior") }
-                    IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Coincidencia siguiente") }
-                    IconButton(onClick = ::toggleSearch) { Icon(Icons.Default.Close, "Cerrar búsqueda") }
-                }
-            }
-            if (session.info.rights.fill && session.info.fields.isNotEmpty() && !searching) {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.EditNote, null, Modifier.size(20.dp))
-                        Text("Este PDF tiene campos para rellenar", Modifier.weight(1f).padding(horizontal = 8.dp),
-                            style = MaterialTheme.typography.labelMedium)
-                        TextButton(onClick = { panel = "form" }) { Text("Rellenar") }
-                    }
-                }
-            }
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    Box(Modifier.fillMaxSize().imePadding()) {
+        Box(Modifier.fillMaxSize()) {
             PageViewport(
                 model = model, session = session, single = prefs.single, columns = columns, restore = latestProgress,
                 reading = prefs.reading, zoom = zoom, horizontal = horizontal,
@@ -462,7 +401,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 }
             )
             if (linkHistory.isNotEmpty()) {
-                FilledTonalIconButton(onClick = ::returnFromLink, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)) {
+                FilledTonalIconButton(onClick = ::returnFromLink, modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 96.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver al punto anterior del PDF")
                 }
             }
@@ -475,10 +414,75 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             }
         }
 
+
+        if (showBars) {
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), RoundedCornerShape(28.dp)).padding(horizontal = 7.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a la biblioteca") }
+                Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                    Text(document.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (prefs.indicator) Text(if (columns == 2 && page + 1 < total) "Páginas ${page + 1}–${page + 2} de $total" else "Página ${page + 1} de $total",
+                        modifier = Modifier.clickable { panel = "jump" }.padding(vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { panel = "share" }) { Icon(Icons.Default.Share, "Compartir página o PDF") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más opciones de lectura") }
+            }
+            if (menu) ReaderList("Opciones de lectura", { menu = false }) {
+                item { SectionLabel("Leer", Modifier.padding(start = 22.dp, top = 6.dp, bottom = 4.dp)) }
+                item { ActionRow(Icons.Default.Search, "Buscar", "Encuentra texto en este PDF") { menu = false; if (!searching) toggleSearch() } }
+                item { ActionRow(Icons.Default.Bookmarks, "Marcadores", "Páginas que guardaste") { menu = false; panel = "bookmarks" } }
+                item { ActionRow(Icons.Default.List, "Índice y miniaturas", "Explora la estructura del documento") { menu = false; panel = "outline" } }
+                item { ActionRow(Icons.Default.Numbers, "Ir a una página", "Página ${page + 1} de $total") { menu = false; panel = "jump" } }
+                item { SectionLabel("Anotar", Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+                item { ActionRow(Icons.Default.StickyNote2, "Anotaciones", "Revisa tus notas y marcas") { menu = false; panel = "notes" } }
+                if (history.canUndo) item { ActionRow(Icons.Default.Undo, "Deshacer anotación") { menu = false; model.undoAnnotation() } }
+                if (history.canRedo) item { ActionRow(Icons.Default.Redo, "Rehacer anotación") { menu = false; model.redoAnnotation() } }
+                if (session.info.rights.fill && session.info.fields.isNotEmpty()) item {
+                    ActionRow(Icons.Default.EditNote, "Modo formulario", "Rellena los campos del PDF") { menu = false; panel = "form" }
+                }
+                item { SectionLabel("Documento", Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+                item { ActionRow(Icons.Default.SaveAlt, "Exportar copia con anotaciones", "Crea un PDF nuevo con tus marcas") { menu = false; panel = "annotatedExport" } }
+                if (session.info.rights.print) item { ActionRow(Icons.Default.Print, "Imprimir") { menu = false; model.printReader { printPdf(context, model, it) } } }
+                item { ActionRow(Icons.Default.OpenInNew, "Abrir con…", "Elige otra aplicación") { menu = false; model.sharePdf(document) { openPdfWith(context, model, it) } } }
+                item { ActionRow(Icons.Default.Tune, "Controles de lectura", "Zoom, rotación y pantalla") { menu = false; panel = "controls" } }
+            }
+            if (searching) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), RoundedCornerShape(24.dp)).padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(search.query, model::search, Modifier.weight(1f), singleLine = true,
+                        placeholder = { Text("Buscar en este PDF") }, shape = MaterialTheme.shapes.medium)
+                    if (search.running) CircularProgressIndicator(Modifier.padding(horizontal = 8.dp).size(20.dp), strokeWidth = 2.dp)
+                    else Text(if (search.results.isEmpty()) "0" else "${hit + 1} de ${search.results.size}",
+                        Modifier.padding(start = 6.dp).semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = if (search.results.isEmpty()) "Sin coincidencias"
+                            else "Coincidencia ${hit + 1} de ${search.results.size}"
+                        }, style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Coincidencia anterior") }
+                    IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Coincidencia siguiente") }
+                    IconButton(onClick = ::toggleSearch) { Icon(Icons.Default.Close, "Cerrar búsqueda") }
+                }
+            }
+            if (session.info.rights.fill && session.info.fields.isNotEmpty() && !searching) {
+                Surface(Modifier.padding(top = 8.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .94f)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.EditNote, null, Modifier.size(20.dp))
+                        Text("Este PDF tiene campos para rellenar", Modifier.weight(1f).padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = { panel = "form" }) { Text("Rellenar") }
+                    }
+                }
+            }
+            }
+        }
+
         val editing = draft
         val palette = colorPicker
         val animate = ValueAnimator.areAnimatorsEnabled()
         AnimatedVisibility(
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
             visible = toolbarVisible || palette != null || editing != null,
             enter = if (animate) fadeIn(tween(100)) + slideInVertically(spring(stiffness = 750f)) { it / 4 } else EnterTransition.None,
             exit = if (animate) fadeOut(tween(100)) + slideOutVertically(spring(stiffness = 750f)) { it / 4 } else ExitTransition.None
@@ -505,7 +509,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         Text("${page + 1}", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Slider(value = page.toFloat(), onValueChange = { go(it.roundToInt()) },
-                            valueRange = 0f..(total - 1).toFloat(), modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                            valueRange = 0f..(total - 1).toFloat(), modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                            colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary, inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant))
                         Text("$total", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -671,8 +676,8 @@ private fun baseName(file: String) = if (file.endsWith(".pdf", true)) file.dropL
 
 @Composable
 private fun ReaderBar(content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), shape = RoundedCornerShape(36.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), shadowElevation = 10.dp) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), shape = RoundedCornerShape(36.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .92f), shadowElevation = 10.dp) {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { content() }
     }
 }

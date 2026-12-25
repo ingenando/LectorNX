@@ -25,6 +25,11 @@ import kotlin.math.roundToInt
 
 private data class Release(val version: String, val date: String, val changes: List<String>)
 private val releases = listOf(
+    Release("1.3.7", "25 de diciembre de 2026", listOf(
+        "Barras superior e inferior flotantes y translúcidas sobre la página.",
+        "La página ya no se encoge ni aparece una franja negra al mostrar u ocultar controles.",
+        "Control de página integrado en la píldora inferior."
+    )),
     Release("1.1", "11 de diciembre de 2026", listOf(
         "Barra de lectura de una fila con selectores de color integrados.",
         "Selección con tiradores, vínculos activos, índice y miniaturas.",
