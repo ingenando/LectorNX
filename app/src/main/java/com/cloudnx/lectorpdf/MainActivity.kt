@@ -131,9 +131,15 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !dark
         controller.isAppearanceLightNavigationBars = !dark
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (reading && prefs.fullscreen) controller.hide(WindowInsetsCompat.Type.systemBars())
-        else controller.show(WindowInsetsCompat.Type.systemBars())
+        if (reading && prefs.fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        }
         if (reading && prefs.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val brightness = if (reading && prefs.ownBrightness) prefs.brightness.coerceAtLeast(.05f) else -1f
@@ -181,7 +187,7 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing
+                contentWindowInsets = if (reading && prefs.fullscreen) WindowInsets(0) else WindowInsets.safeDrawing
             ) { insets ->
                 Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
                     when (screen) {

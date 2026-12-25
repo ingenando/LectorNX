@@ -25,8 +25,9 @@ import kotlin.math.roundToInt
 
 private data class Release(val version: String, val date: String, val changes: List<String>)
 private val releases = listOf(
-    Release("1.3.8", "25 de diciembre de 2026", listOf(
+    Release("1.3.9", "25 de diciembre de 2026", listOf(
         "Menú de selección compacto en dos filas de acciones.",
+        "Pantalla completa oculta la hora, la batería y la barra de navegación.",
         "La versión de pruebas de GitHub Actions ya se puede instalar."
     )),
     Release("1.3.7", "25 de diciembre de 2026", listOf(
