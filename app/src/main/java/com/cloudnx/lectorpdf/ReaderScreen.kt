@@ -489,22 +489,16 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         ) {
             ReaderBar {
                 if (selection.isNotEmpty() && palette == null && editing == null) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            SelectionAction(Icons.Default.Comment, "Nota") { placeNoteOrText(ReaderAction.NOTE) }
-                            SelectionAction(Icons.Default.Highlight, "Resaltar") { mark("highlight", prefs.highlight.argb) }
-                            SelectionAction(Icons.Default.FormatUnderlined, "Subrayar") { mark("underline", prefs.underline.argb) }
-                            SelectionAction(Icons.Default.StrikethroughS, "Tachar") { mark("strike", prefs.underline.argb) }
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            SelectionAction(Icons.Default.ContentCopy, "Copiar") { copySelection() }
-                            SelectionAction(Icons.Default.SelectAll, "Todo") { selectDocument() }
-                            SelectionAction(Icons.Default.Search, "Buscar") { findSelection() }
-                            SelectionAction(Icons.Default.Share, "Compartir") { shareSelection() }
-                        }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        SelectionAction(Icons.Default.ContentCopy, "Copiar") { copySelection() }
+                        SelectionAction(Icons.Default.Highlight, "Resaltar") { mark("highlight", prefs.highlight.argb) }
+                        SelectionAction(Icons.Default.FormatUnderlined, "Subrayar") { mark("underline", prefs.underline.argb) }
+                        SelectionAction(Icons.Default.StrikethroughS, "Tachar") { mark("strike", prefs.underline.argb) }
+                        SelectionAction(Icons.Default.Comment, "Nota") { placeNoteOrText(ReaderAction.NOTE) }
+                        SelectionAction(Icons.Default.SelectAll, "Todo") { selectDocument() }
+                        SelectionAction(Icons.Default.Search, "Buscar") { findSelection() }
+                        SelectionAction(Icons.Default.Share, "Compartir") { shareSelection() }
                     }
                 }
                 if (selection.isEmpty() && palette == null && editing == null && total > 1) {
