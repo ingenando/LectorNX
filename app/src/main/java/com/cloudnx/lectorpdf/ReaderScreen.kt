@@ -497,11 +497,14 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                             SelectionAction(Icons.Default.FormatUnderlined, "Subrayar") { mark("underline", prefs.underline.argb) }
                             SelectionAction(Icons.Default.StrikethroughS, "Tachar") { mark("strike", prefs.underline.argb) }
                         }
-                        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        ActionRow(Icons.Default.ContentCopy, "Copiar texto") { copySelection() }
-                        ActionRow(Icons.Default.SelectAll, "Seleccionar todo") { selectDocument() }
-                        ActionRow(Icons.Default.Search, "Buscar selección") { findSelection() }
-                        ActionRow(Icons.Default.Share, "Compartir texto") { shareSelection() }
+                        HorizontalDivider(Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SelectionAction(Icons.Default.ContentCopy, "Copiar") { copySelection() }
+                            SelectionAction(Icons.Default.SelectAll, "Todo") { selectDocument() }
+                            SelectionAction(Icons.Default.Search, "Buscar") { findSelection() }
+                            SelectionAction(Icons.Default.Share, "Compartir") { shareSelection() }
+                        }
                     }
                 }
                 if (selection.isEmpty() && palette == null && editing == null && total > 1) {
@@ -810,9 +813,9 @@ private fun NoteDialog(entry: Entry, prefs: Preferences, dismiss: () -> Unit,
 
 @Composable
 private fun SelectionAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, click: () -> Unit) {
-    Column(Modifier.width(72.dp).clickable(onClick = click).padding(vertical = 6.dp),
+    Column(Modifier.width(64.dp).clickable(onClick = click).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.onSurface)
-        Text(label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
+        Icon(icon, label, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+        Text(label, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
