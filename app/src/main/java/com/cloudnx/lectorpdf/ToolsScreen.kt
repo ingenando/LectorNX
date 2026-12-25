@@ -90,7 +90,7 @@ fun ToolsScreen(model: LectorViewModel) {
     Column(Modifier.fillMaxSize()) {
         TopHeading(mode?.label ?: "Herramientas", model::back)
         if (mode == null) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionLabel("Editar PDF")
                 ToolActions(model::changeTool)
             }

@@ -173,7 +173,6 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
         )) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = { if (!reading) MainNavigation(screen, model::selectTab) },
                 floatingActionButton = {
                     if (screen == Screen.LIBRARY) {
                         val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -183,6 +182,7 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
                             }
                         }
                         ExtendedFloatingActionButton(onClick = { picker.launch(pdfPicker()) },
+                            modifier = Modifier.padding(bottom = 96.dp),
                             icon = { Icon(Icons.Default.Add, null) }, text = { Text("Abrir PDF") })
                     }
                 },
@@ -195,6 +195,9 @@ private fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
                         Screen.READER -> active?.let { data -> key(data.session.document.uri) { ReaderScreen(model, data, prefs) } }
                         Screen.SETTINGS -> SettingsScreen(model, prefs)
                         Screen.TOOLS -> ToolsScreen(model)
+                    }
+                    if (!reading) Box(Modifier.align(Alignment.BottomCenter)) {
+                        MainNavigation(screen, model::selectTab)
                     }
                 }
             }
