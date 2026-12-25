@@ -45,6 +45,13 @@ android {
     }
     packaging.resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
 }
+androidComponents {
+    onVariants(selector().withBuildType("qa")) { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set("app-qa-unsigned.apk")
+        }
+    }
+}
 kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_17
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
