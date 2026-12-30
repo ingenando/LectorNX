@@ -35,7 +35,8 @@ data class ToolState(
     val selected: Set<Int> = emptySet(),
     val rotations: Map<Int, Int> = emptyMap(),
     val images: List<Source> = emptyList(),
-    val order: List<Int> = emptyList()
+    val order: List<Int> = emptyList(),
+    val scans: List<ScannedPage> = emptyList()
 )
 data class BusyState(
     val label: String,
@@ -83,6 +84,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val cache = MutableStateFlow(0L)
     val passwordRequest = MutableStateFlow<PdfPasswordRequest?>(null)
     val annotationHistory = MutableStateFlow(AnnotationHistoryState())
+    val savedSignatures = MutableStateFlow<List<SavedSignature>>(emptyList())
     private val histories = mutableMapOf<String, AnnotationHistory>()
     private val pendingNotes = mutableMapOf<String, MutableMap<String, Annotation?>>()
     private val committedAnnotations = mutableMapOf<String, Map<String, Annotation>>()
@@ -107,6 +109,9 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             for (progress in progressQueue) {
                 repository.dao.progress(progress.uri, progress.page, progress.scroll, progress.zoom, progress.horizontal)
             }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            savedSignatures.value = repository.signatures.loadAll()
         }
         viewModelScope.launch(Dispatchers.IO) {
             for (op in draftSaveQueue) {
@@ -664,30 +669,68 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+    fun saveSignature(strokes: List<List<Offset>>, name: String) {
+        if (strokes.none { it.size >= 2 }) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.signatures.save(name, strokes)
+                savedSignatures.value = repository.signatures.loadAll()
+            }.onSuccess {
+                notice(str(R.string.signature_saved_notice))
+            }
+        }
+    }
+
+    fun deleteSignature(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            savedSignatures.value = repository.signatures.delete(id)
+            notice(str(R.string.signature_deleted_notice))
+        }
+    }
+
     fun changeTool(mode: ToolMode?) {
         tool.value.files.forEach { repository.release(it.source) }
         tool.value.images.forEach(repository::release)
+        tool.value.scans.forEach { it.file.delete() }
         tool.value = ToolState(mode)
     }
 
     fun openToolFromReader(mode: ToolMode) {
-        val currentUri = reader.value?.session?.document?.uri ?: return
+        val currentDoc = reader.value?.session?.document ?: return
         flushFormDraft()
+        openToolFromLibrary(currentDoc, mode)
+    }
+
+    fun openToolFromLibrary(document: Document, mode: ToolMode) {
         changeTool(mode)
         navigate(Screen.TOOLS)
-        if (mode != ToolMode.IMAGE_TO_PDF) {
-            inputs(listOf(Uri.parse(currentUri)), 0)
+        if (mode != ToolMode.IMAGE_TO_PDF && mode != ToolMode.SCAN) {
+            inputs(
+                uris = listOf(Uri.parse(document.uri)),
+                flags = 0,
+                durable = true,
+                originalName = document.originalName
+            )
         }
     }
 
-    fun inputs(uris: List<Uri>, flags: Int) = action(str(R.string.busy_preparing_preview)) {
+    fun inputs(
+        uris: List<Uri>,
+        flags: Int,
+        durable: Boolean = false,
+        originalName: String? = null
+    ): Unit = action(str(R.string.busy_preparing_preview)) {
         val current = tool.value
         val mode = current.mode ?: return@action
         val results = current.files.toMutableList()
         for (uri in uris.distinct()) {
             try {
                 if (mode == ToolMode.MERGE && results.any { it.source.uri == uri }) continue
-                val file = repository.toolInput(uri, flags)
+                val file = if (mode == ToolMode.UNPROTECT) {
+                    repository.rawPdfInput(uri, flags, durable = durable, originalName = originalName)
+                } else {
+                    repository.toolInput(uri, flags, durable = durable, originalName = originalName)
+                }
                 if (mode != ToolMode.MERGE) {
                     results.forEach { repository.release(it.source) }
                     results.clear()
@@ -699,6 +742,41 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         val initial = if (mode == ToolMode.PDF_TO_IMAGE || mode == ToolMode.OCR) results.firstOrNull()?.sizes?.indices?.toSet().orEmpty() else emptySet()
         val order = if (mode == ToolMode.REORDER) results.singleOrNull()?.sizes?.indices?.toList().orEmpty() else emptyList()
         tool.value = current.copy(files = results, selected = initial, rotations = emptyMap(), order = order)
+    }
+
+    fun addScannedCapture(file: java.io.File) {
+        tool.update { state ->
+            if (state.mode != ToolMode.SCAN) state
+            else state.copy(scans = state.scans + ScannedPage(id = UUID.randomUUID().toString(), file = file))
+        }
+    }
+
+    fun updateScanPage(index: Int, crop: CropBounds, rotation: Int) {
+        tool.update { state ->
+            val current = state.scans.getOrNull(index) ?: return@update state
+            val updated = state.scans.toMutableList().apply {
+                this[index] = current.copy(crop = crop.normalized(), rotation = Math.floorMod(rotation, 360))
+            }
+            state.copy(scans = updated)
+        }
+    }
+
+    fun rotateScanPage(index: Int) {
+        tool.update { state ->
+            val current = state.scans.getOrNull(index) ?: return@update state
+            val updated = state.scans.toMutableList().apply {
+                this[index] = current.copy(rotation = (current.rotation + 90) % 360)
+            }
+            state.copy(scans = updated)
+        }
+    }
+
+    fun removeScanPage(index: Int) {
+        tool.update { state ->
+            val removed = state.scans.getOrNull(index) ?: return@update state
+            removed.file.delete()
+            state.copy(scans = state.scans.filterIndexed { i, _ -> i != index })
+        }
     }
     fun imageInputs(uris: List<Uri>, flags: Int) = action(str(R.string.busy_opening_images)) {
         val current = tool.value
@@ -862,6 +940,46 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         notice(if (pages == 1) str(R.string.notice_pdf_saved_one) else str(R.string.notice_pdf_saved_many, pages))
     }
 
+    fun createScanPdf(destination: Uri, applyOcr: Boolean): Unit = action(
+        label = str(R.string.busy_creating_scan_pdf),
+        cancellable = true,
+        retry = { createScanPdf(destination, applyOcr) }
+    ) {
+        val scans = tool.value.scans
+        if (scans.isEmpty()) return@action
+        val count = repository.createScanPdf(scans, destination, applyOcr) { page, total ->
+            val denom = total.coerceAtLeast(1)
+            busy.value = BusyState(
+                label = str(R.string.busy_ocr_progress, page, denom),
+                progress = (page.toFloat() / denom).coerceIn(0f, 1f),
+                cancellable = true
+            )
+        }
+        notice(if (count == 1) str(R.string.notice_pdf_saved_one) else str(R.string.notice_pdf_saved_many, count))
+    }
+
+    fun protectPdf(destination: Uri, password: String): Unit = action(
+        label = str(R.string.busy_protecting_pdf),
+        retry = { protectPdf(destination, password) }
+    ) {
+        val input = tool.value.files.singleOrNull() ?: return@action
+        repository.protectPdf(input, destination, password)
+        notice(str(R.string.notice_pdf_protected))
+    }
+
+    fun unprotectPdf(destination: Uri, currentPassword: String): Unit = action(
+        label = str(R.string.busy_unprotecting_pdf),
+        retry = { unprotectPdf(destination, currentPassword) }
+    ) {
+        val input = tool.value.files.singleOrNull() ?: return@action
+        try {
+            repository.unprotectPdf(input, destination, currentPassword)
+            notice(str(R.string.notice_pdf_unprotected))
+        } catch (_: InvalidPasswordException) {
+            notice(str(R.string.notice_wrong_current_password))
+        }
+    }
+
     override fun onCleared() {
         if (formDraftSaver.hasPending()) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { formDraftSaver.flush() }
@@ -869,6 +987,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         reader.value?.session?.source?.let(repository::release)
         tool.value.files.forEach { repository.release(it.source) }
         tool.value.images.forEach(repository::release)
+        tool.value.scans.forEach { it.file.delete() }
         super.onCleared()
     }
 }

@@ -31,13 +31,15 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 import kotlin.math.abs
 
-private fun ToolMode.icon(): ImageVector = when (this) {
+internal fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.MERGE -> Icons.AutoMirrored.Filled.MergeType
     ToolMode.EXTRACT -> Icons.AutoMirrored.Filled.CallSplit
     ToolMode.ROTATE -> Icons.AutoMirrored.Filled.RotateRight
@@ -49,6 +51,9 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.COMPRESS -> Icons.Default.Compress
     ToolMode.PDF_TO_IMAGE -> Icons.Default.Image
     ToolMode.IMAGE_TO_PDF -> Icons.Default.PictureAsPdf
+    ToolMode.SCAN -> Icons.Default.PhotoCamera
+    ToolMode.PROTECT -> Icons.Default.Lock
+    ToolMode.UNPROTECT -> Icons.Default.LockOpen
 }
 
 private fun ToolMode.detailRes(): Int = when (this) {
@@ -63,6 +68,9 @@ private fun ToolMode.detailRes(): Int = when (this) {
     ToolMode.COMPRESS -> R.string.tool_compress_detail
     ToolMode.PDF_TO_IMAGE -> R.string.tool_pdf_to_image_detail
     ToolMode.IMAGE_TO_PDF -> R.string.tool_image_to_pdf_detail
+    ToolMode.SCAN -> R.string.tool_scan_detail
+    ToolMode.PROTECT -> R.string.tool_protect_detail
+    ToolMode.UNPROTECT -> R.string.tool_unprotect_detail
 }
 
 private data class ToolGroup(val titleRes: Int, val modes: List<ToolMode>)
@@ -74,7 +82,11 @@ private val toolGroups = listOf(
     ),
     ToolGroup(
         R.string.tools_group_convert,
-        listOf(ToolMode.IMAGE_TO_PDF, ToolMode.PDF_TO_IMAGE, ToolMode.OCR)
+        listOf(ToolMode.SCAN, ToolMode.IMAGE_TO_PDF, ToolMode.PDF_TO_IMAGE, ToolMode.OCR)
+    ),
+    ToolGroup(
+        R.string.tools_group_security,
+        listOf(ToolMode.PROTECT, ToolMode.UNPROTECT)
     ),
     ToolGroup(
         R.string.tools_group_optimize,
@@ -152,6 +164,23 @@ fun ToolsScreen(model: LectorViewModel) {
         if (uri != null) model.runTool(uri)
     }
 
+    var pendingScanOcr by remember { mutableStateOf(false) }
+    val createScan = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) model.createScanPdf(uri, pendingScanOcr)
+    }
+
+    var pendingPassword by remember { mutableStateOf("") }
+    val createProtected = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val secret = pendingPassword
+        pendingPassword = ""
+        if (uri != null && secret.isNotEmpty()) model.protectPdf(uri, secret)
+    }
+    val createUnprotected = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val secret = pendingPassword
+        pendingPassword = ""
+        if (uri != null && secret.isNotEmpty()) model.unprotectPdf(uri, secret)
+    }
+
     var partLength by remember(mode, state.files) { mutableStateOf("1") }
     val latestPartLength by rememberUpdatedState(partLength.toIntOrNull())
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -171,6 +200,21 @@ fun ToolsScreen(model: LectorViewModel) {
                 verticalArrangement = Arrangement.spacedBy(LectorSpacing.lg)
             ) {
                 ToolActions(model::changeTool)
+            }
+        } else if (mode == ToolMode.SCAN) {
+            ScanToPdfTool(model, state) { applyOcr ->
+                pendingScanOcr = applyOcr
+                createScan.launch(mode.filename)
+            }
+        } else if (mode == ToolMode.PROTECT) {
+            ProtectPdfTool(state, { open.launch(pdfPicker()) }) { password ->
+                pendingPassword = password
+                createProtected.launch(mode.filename)
+            }
+        } else if (mode == ToolMode.UNPROTECT) {
+            UnprotectPdfTool(state, { open.launch(pdfPicker()) }) { currentPassword ->
+                pendingPassword = currentPassword
+                createUnprotected.launch(mode.filename)
             }
         } else if (mode == ToolMode.PRINT) {
             SimplePdfTool(state, { open.launch(pdfPicker()) }, stringResource(R.string.tool_print_label)) {
@@ -252,7 +296,8 @@ fun ToolsScreen(model: LectorViewModel) {
                 ToolMode.ROTATE -> state.rotations.isNotEmpty()
                 ToolMode.DELETE -> state.selected.isNotEmpty() && state.selected.size < pages
                 ToolMode.REORDER -> state.order.withIndex().any { (index, page) -> page != index }
-                ToolMode.SPLIT, ToolMode.PRINT, ToolMode.COMPRESS, ToolMode.PDF_TO_IMAGE, ToolMode.IMAGE_TO_PDF -> false
+                ToolMode.SPLIT, ToolMode.PRINT, ToolMode.COMPRESS, ToolMode.PDF_TO_IMAGE,
+                ToolMode.IMAGE_TO_PDF, ToolMode.SCAN, ToolMode.PROTECT, ToolMode.UNPROTECT -> false
             }
             val outputPages = when (mode) {
                 ToolMode.EXTRACT -> state.selected.size
@@ -498,6 +543,157 @@ private fun ColumnScope.SimplePdfTool(state: ToolState, choose: () -> Unit, labe
             horizontalArrangement = Arrangement.End
         ) {
             Button(onClick = run, enabled = input != null) { Text(label) }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ProtectPdfTool(state: ToolState, choose: () -> Unit, onProtect: (String) -> Unit) {
+    val input = state.files.singleOrNull()
+    var password by remember(input?.source?.uri) { mutableStateOf("") }
+    var confirm by remember(input?.source?.uri) { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    val mismatch = confirm.isNotEmpty() && password != confirm
+    val ready = input != null && password.isNotBlank() && password == confirm
+
+    Column(
+        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+    ) {
+        SectionLabel(stringResource(R.string.tools_step_choose))
+        FilledTonalButton(onClick = choose) {
+            Icon(Icons.Default.FolderOpen, null, Modifier.size(LectorSpacing.iconSizeSm))
+            Spacer(Modifier.width(LectorSpacing.sm))
+            Text(stringResource(if (input == null) R.string.tool_choose_pdf else R.string.tool_change_pdf))
+        }
+        if (input != null) {
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(LectorSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                ) {
+                    IconBadge(Icons.Default.PictureAsPdf)
+                    Column(Modifier.weight(1f)) {
+                        Text(input.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(
+                            text = stringResource(R.string.common_page_count_other, input.sizes.size),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+            SectionLabel(stringResource(R.string.tools_step_configure))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.security_new_password)) },
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(
+                            imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = stringResource(R.string.security_show_password_cd)
+                        )
+                    }
+                }
+            )
+            OutlinedTextField(
+                value = confirm,
+                onValueChange = { confirm = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.security_confirm_password)) },
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                isError = mismatch,
+                supportingText = if (mismatch) ({ Text(stringResource(R.string.security_password_mismatch)) }) else null
+            )
+        }
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+            horizontalArrangement = Arrangement.End
+        ) {
+            Button(onClick = { onProtect(password) }, enabled = ready) {
+                Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(LectorSpacing.sm))
+                Text(stringResource(R.string.security_save_protected))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.UnprotectPdfTool(state: ToolState, choose: () -> Unit, onUnprotect: (String) -> Unit) {
+    val input = state.files.singleOrNull()
+    var currentPassword by remember(input?.source?.uri) { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+    ) {
+        SectionLabel(stringResource(R.string.tools_step_choose))
+        FilledTonalButton(onClick = choose) {
+            Icon(Icons.Default.FolderOpen, null, Modifier.size(LectorSpacing.iconSizeSm))
+            Spacer(Modifier.width(LectorSpacing.sm))
+            Text(stringResource(if (input == null) R.string.tool_choose_pdf else R.string.tool_change_pdf))
+        }
+        if (input != null) {
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(LectorSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                ) {
+                    IconBadge(Icons.Default.Lock)
+                    Column(Modifier.weight(1f)) {
+                        Text(input.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(
+                            text = readableBytes(input.source.bytes),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+            SectionLabel(stringResource(R.string.tools_step_configure))
+            OutlinedTextField(
+                value = currentPassword,
+                onValueChange = { currentPassword = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.security_current_password)) },
+                supportingText = { Text(stringResource(R.string.security_current_password_hint)) },
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(
+                            imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = stringResource(R.string.security_show_password_cd)
+                        )
+                    }
+                }
+            )
+        }
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+            horizontalArrangement = Arrangement.End
+        ) {
+            Button(onClick = { onUnprotect(currentPassword) }, enabled = input != null && currentPassword.isNotEmpty()) {
+                Icon(Icons.Default.LockOpen, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(LectorSpacing.sm))
+                Text(stringResource(R.string.security_save_unprotected))
+            }
         }
     }
 }

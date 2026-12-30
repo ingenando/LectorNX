@@ -39,7 +39,10 @@ enum class ToolMode(@get:androidx.annotation.StringRes val labelRes: Int, val fi
     PRINT(R.string.tool_print_label, ""),
     COMPRESS(R.string.tool_compress_label, "PDF comprimido.pdf"),
     PDF_TO_IMAGE(R.string.tool_pdf_to_image_label, ""),
-    IMAGE_TO_PDF(R.string.tool_image_to_pdf_label, "Imágenes convertidas.pdf")
+    IMAGE_TO_PDF(R.string.tool_image_to_pdf_label, "Imágenes convertidas.pdf"),
+    SCAN(R.string.tool_scan_label, "Documento escaneado.pdf"),
+    PROTECT(R.string.tool_protect_label, "PDF protegido.pdf"),
+    UNPROTECT(R.string.tool_unprotect_label, "PDF sin contraseña.pdf")
 }
 
 enum class ImageFormat(val extension: String, val mime: String, val compression: Bitmap.CompressFormat, val quality: Int) {
@@ -63,7 +66,9 @@ class PdfRepository(private val app: Application) {
     private val thumbnails = File(app.cacheDir, "miniaturas")
     private val transient = File(app.cacheDir, "temporales")
     private val shareFolder = File(app.cacheDir, "compartir")
+    private val scanFolder = File(app.cacheDir, "escaneo")
     internal val annotationDrafts = AnnotationDraftStore(File(app.filesDir, "borradores_anotaciones"))
+    internal val signatures = SignatureStore(File(app.filesDir, "firmas"))
     private val importLock = Mutex()
     private val imageLock = Mutex()
     private val thumbLock = Mutex()
@@ -156,11 +161,33 @@ class PdfRepository(private val app: Application) {
         }
     }
 
-    suspend fun toolInput(uri: Uri, flags: Int): ToolFile = withContext(Dispatchers.IO) {
+    suspend fun toolInput(
+        uri: Uri,
+        flags: Int,
+        durable: Boolean = false,
+        originalName: String? = null
+    ): ToolFile = withContext(Dispatchers.IO) {
         retain(uri, flags)
-        val source = source(uri)
+        val source = source(uri, originalName, durable = durable)
         try { ToolFile(source, PdfEngine.pageSizes(source.file)) }
         catch (failure: Exception) { release(source); throw failure }
+    }
+
+    suspend fun rawPdfInput(
+        uri: Uri,
+        flags: Int,
+        durable: Boolean = false,
+        originalName: String? = null
+    ): ToolFile = withContext(Dispatchers.IO) {
+        retain(uri, flags)
+        val source = source(uri, originalName, durable = durable)
+        ToolFile(source, emptyList())
+    }
+
+    fun newScanCapture(): Pair<File, Uri> {
+        scanFolder.mkdirs()
+        val file = File(scanFolder, "captura-${UUID.randomUUID()}.jpg")
+        return file to provider(file)
     }
 
     suspend fun imageInput(uri: Uri, flags: Int): Source = withContext(Dispatchers.IO) {
@@ -353,6 +380,51 @@ class PdfRepository(private val app: Application) {
         } finally { temp.delete() }
     }
 
+    internal suspend fun createScanPdf(
+        scans: List<ScannedPage>,
+        destination: Uri,
+        applyOcr: Boolean,
+        progress: (Int, Int) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        transient.mkdirs()
+        val base = File.createTempFile("escaneo-", ".pdf", transient)
+        val recognized = if (applyOcr) File.createTempFile("escaneo-ocr-", ".pdf", transient) else null
+        try {
+            ImagePdf.createFromScans(scans, base)
+            if (applyOcr && recognized != null) {
+                val pages = scans.indices.toSet()
+                PdfOcr.recognize(base, recognized, pages, app.assets, progress)
+                write(recognized, destination)
+            } else {
+                write(base, destination)
+            }
+            scans.size
+        } finally {
+            base.delete()
+            recognized?.delete()
+        }
+    }
+
+    suspend fun protectPdf(input: ToolFile, destination: Uri, password: String) = withContext(Dispatchers.IO) {
+        require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }
+        transient.mkdirs()
+        val temp = File.createTempFile("protegido-", ".pdf", transient)
+        try {
+            PdfSecurity.protect(input.source.file, temp, password)
+            write(temp, destination)
+        } finally { temp.delete() }
+    }
+
+    suspend fun unprotectPdf(input: ToolFile, destination: Uri, currentPassword: String) = withContext(Dispatchers.IO) {
+        require(!sameDocument(destination, input.source.uri)) { "Elige un archivo nuevo para conservar el PDF original." }
+        transient.mkdirs()
+        val temp = File.createTempFile("desprotegido-", ".pdf", transient)
+        try {
+            PdfSecurity.unprotect(input.source.file, temp, currentPassword)
+            write(temp, destination)
+        } finally { temp.delete() }
+    }
+
     suspend fun shareImagesAsPdf(images: List<Source>): PreparedShare = withContext(Dispatchers.IO) {
         val folder = newShareFolder()
         val output = File(folder, ToolMode.IMAGE_TO_PDF.filename)
@@ -502,8 +574,10 @@ class PdfRepository(private val app: Application) {
 fun pdfError(error: Throwable): String = when (error) {
     is InvalidPasswordException -> "Este PDF está protegido con contraseña."
     is SecurityException -> "No tienes permiso para acceder a este archivo o ubicación."
-    is IllegalArgumentException -> error.message?.takeIf { it.startsWith("El ") || it.startsWith("Elige") || it.startsWith("Selecciona") }
-        ?: "El PDF no es válido o está dañado."
+    is IllegalArgumentException -> error.message?.takeIf {
+        it.startsWith("El ") || it.startsWith("Elige") || it.startsWith("Selecciona") ||
+            it.startsWith("Escribe") || it.startsWith("Este PDF") || it.startsWith("Captura")
+    } ?: "El PDF no es válido o está dañado."
     is IOException -> error.message?.takeIf { it.startsWith("No se pudo") } ?: "No se pudo leer o guardar el PDF. Puede estar dañado."
     else -> "No se pudo completar la operación con este PDF."
 }

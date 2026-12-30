@@ -53,18 +53,61 @@ internal object ImagePdf {
         }
     }
 
-    private fun decode(file: File): Bitmap {
+    suspend fun createFromScans(scans: List<ScannedPage>, output: File) {
+        require(scans.isNotEmpty()) { "Captura al menos una página." }
+        PDDocument(MemoryUsageSetting.setupMixed(24L * 1024 * 1024)).use { pdf ->
+            for (scan in scans) {
+                currentCoroutineContext().ensureActive()
+                val bitmap = decodeAndCrop(scan, maxSide = 2400)
+                try {
+                    val scale = minOf(1f, 842f / maxOf(bitmap.width, bitmap.height))
+                    val width = (bitmap.width * scale).coerceAtLeast(1f)
+                    val height = (bitmap.height * scale).coerceAtLeast(1f)
+                    val page = PDPage(PDRectangle(width, height))
+                    pdf.addPage(page)
+                    val opaque = if (bitmap.hasAlpha()) Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                        .apply { Canvas(this).apply { drawColor(Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) } } else bitmap
+                    try {
+                        val image = JPEGFactory.createFromImage(pdf, opaque, .92f)
+                        PDPageContentStream(pdf, page).use { it.drawImage(image, 0f, 0f, width, height) }
+                    } finally {
+                        if (opaque !== bitmap) opaque.recycle()
+                    }
+                } finally { bitmap.recycle() }
+            }
+            pdf.save(output)
+        }
+    }
+
+    fun decodeForPreview(file: File, maxSide: Int = 1200): Bitmap = decode(file, maxSide)
+
+    fun decodeCroppedPreview(scan: ScannedPage, maxSide: Int = 360): Bitmap = decodeAndCrop(scan, maxSide)
+
+    private fun decodeAndCrop(scan: ScannedPage, maxSide: Int): Bitmap {
+        val decoded = decode(scan.file, maxSide)
+        val rotated = if (scan.rotation == 0) decoded else {
+            val matrix = Matrix().apply { postRotate(scan.rotation.toFloat()) }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                .also { if (it !== decoded) decoded.recycle() }
+        }
+        if (scan.crop.isFullImage()) return rotated
+        val rect = scan.crop.toPixelRect(rotated.width, rotated.height)
+        return Bitmap.createBitmap(rotated, rect[0], rect[1], rect[2], rect[3])
+            .also { if (it !== rotated) rotated.recycle() }
+    }
+
+    private fun decode(file: File, maxDimension: Int = 2400): Bitmap {
         if (Build.VERSION.SDK_INT >= 28) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val maxSide = maxOf(info.size.width, info.size.height)
-                decoder.setTargetSampleSize(ceil(maxSide / 2400.0).toInt().coerceAtLeast(1))
+                decoder.setTargetSampleSize(ceil(maxSide / maxDimension.toDouble()).toInt().coerceAtLeast(1))
             }
         }
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, options)
         var sample = 1
-        while (maxOf(options.outWidth, options.outHeight) / sample > 2400) sample *= 2
+        while (maxOf(options.outWidth, options.outHeight) / sample > maxDimension) sample *= 2
         val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw IOException("No se pudo decodificar la imagen.")
         val orientation = runCatching {

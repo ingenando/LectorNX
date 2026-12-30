@@ -508,4 +508,72 @@
     <string name="settings_preview_action">Continuar</string>
     <string name="settings_strike_color">Color de tachado</string>
     <string name="settings_ink_color">Color de lápiz</string>
+
+    <!-- Fase 4: Firmas guardadas -->
+    <string name="signature_saved_title">Firmas guardadas</string>
+    <string name="signature_saved_button">Guardadas</string>
+    <string name="signature_save_toggle">Guardar firma para reutilizar</string>
+    <string name="signature_name_label">Nombre (opcional)</string>
+    <string name="signature_default_name">Firma %1$d</string>
+    <string name="signature_saved_empty">Aún no tienes firmas guardadas en este dispositivo.</string>
+    <string name="signature_delete_cd">Borrar firma guardada</string>
+    <string name="signature_deleted_notice">Firma borrada.</string>
+    <string name="signature_saved_notice">Firma guardada en almacenamiento privado.</string>
+
+    <!-- Fase 4: Escáner con cámara, recorte y OCR opcional -->
+    <string name="tool_scan_label">Escanear a PDF</string>
+    <string name="tool_scan_detail">Toma fotos con la cámara, recorta y aplica OCR opcional.</string>
+    <string name="scan_take_photo">Tomar foto</string>
+    <string name="scan_add_photo">Añadir foto</string>
+    <string name="scan_empty_hint">Usa la cámara para capturar una o varias páginas. Puedes recortar y girar cada captura antes de crear el PDF.</string>
+    <string name="scan_camera_unavailable">No hay una app de cámara disponible en este dispositivo.</string>
+    <string name="scan_crop_action">Recortar</string>
+    <string name="scan_crop_title">Recortar página</string>
+    <string name="scan_crop_hint">Arrastra las esquinas para ajustar el recorte.</string>
+    <string name="scan_crop_reset">Restablecer</string>
+    <string name="scan_rotate_cd">Girar 90 grados</string>
+    <string name="scan_remove_cd">Quitar captura</string>
+    <string name="scan_ocr_toggle">Aplicar OCR (texto seleccionable)</string>
+    <string name="scan_ocr_toggle_desc">Reconoce el texto sin conexión al generar el PDF.</string>
+    <string name="scan_save_pdf">Crear PDF escaneado</string>
+    <string name="busy_creating_scan_pdf">Creando PDF escaneado…</string>
+
+    <!-- Fase 4: Proteger y quitar contraseña -->
+    <string name="tools_group_security">Seguridad</string>
+    <string name="tool_protect_label">Proteger con contraseña</string>
+    <string name="tool_protect_detail">Cifra una copia del PDF con la contraseña que elijas.</string>
+    <string name="tool_unprotect_label">Quitar contraseña</string>
+    <string name="tool_unprotect_detail">Crea una copia sin clave si conoces la contraseña actual.</string>
+    <string name="security_new_password">Nueva contraseña</string>
+    <string name="security_confirm_password">Confirmar contraseña</string>
+    <string name="security_password_mismatch">Las contraseñas no coinciden.</string>
+    <string name="security_password_empty">Escribe una contraseña para proteger la copia.</string>
+    <string name="security_current_password">Contraseña actual</string>
+    <string name="security_current_password_hint">Necesaria para verificar que tienes permiso para quitarla.</string>
+    <string name="security_show_password_cd">Mostrar u ocultar contraseña</string>
+    <string name="security_save_protected">Guardar PDF protegido</string>
+    <string name="security_save_unprotected">Guardar PDF sin contraseña</string>
+    <string name="busy_protecting_pdf">Protegiendo copia del PDF…</string>
+    <string name="busy_unprotecting_pdf">Quitando contraseña de la copia…</string>
+    <string name="notice_pdf_protected">Copia protegida con contraseña guardada.</string>
+    <string name="notice_pdf_unprotected">Copia sin contraseña guardada.</string>
+    <string name="notice_wrong_current_password">La contraseña actual es incorrecta.</string>
+
+    <!-- Fase 4: Lectura en voz alta (TTS) -->
+    <string name="reader_action_read_aloud">Leer en voz alta</string>
+    <string name="reader_action_read_aloud_detail">Escucha el texto del PDF con la voz de Android.</string>
+    <string name="tts_reading_page">Leyendo página %1$d de %2$d</string>
+    <string name="tts_paused_page">En pausa · página %1$d de %2$d</string>
+    <string name="tts_loading">Preparando voz…</string>
+    <string name="tts_play_cd">Reanudar lectura</string>
+    <string name="tts_pause_cd">Pausar lectura</string>
+    <string name="tts_prev_page_cd">Página anterior</string>
+    <string name="tts_next_page_cd">Página siguiente</string>
+    <string name="tts_stop_cd">Detener lectura en voz alta</string>
+    <string name="tts_speed_label">%1$s×</string>
+    <string name="tts_unavailable">La lectura en voz alta no está disponible en este dispositivo.</string>
+    <string name="tts_no_text">No se encontró texto legible en las páginas restantes.</string>
+
+    <!-- Fase 4: Herramientas directas desde biblioteca -->
+    <string name="library_tools_heading">Herramientas con este PDF</string>
 </resources>
