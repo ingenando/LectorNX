@@ -2,6 +2,7 @@ package com.cloudnx.lectorpdf
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -18,9 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cloudnx.lectorpdf.ui.theme.LectorMotion
+import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 import kotlin.math.roundToInt
 
 private data class Release(val version: String, val date: String, val changes: List<String>)
@@ -53,13 +56,17 @@ private val releases = listOf(
     ))
 )
 
-private enum class SettingsSection(val title: String, val description: String, val icon: ImageVector) {
-    APPEARANCE("Apariencia", "Tema, Material You y tamaño del texto", Icons.Default.Palette),
-    READING("Lectura", "Páginas, pantalla y brillo", Icons.Default.AutoStories),
-    ANNOTATIONS("Anotaciones", "Colores y guardado automático", Icons.Default.BorderColor),
-    IMAGES("Imágenes y almacenamiento", "Calidad, carpeta y caché", Icons.Default.Image),
-    GENERAL("General", "Idioma y valores por defecto", Icons.Default.Tune),
-    ABOUT("Acerca de", "Versión, cambios y privacidad", Icons.Default.Info)
+private enum class SettingsSection(
+    @get:StringRes val titleRes: Int,
+    @get:StringRes val descriptionRes: Int,
+    val icon: ImageVector
+) {
+    APPEARANCE(R.string.settings_section_appearance, R.string.settings_section_appearance_desc, Icons.Default.Palette),
+    READING(R.string.settings_section_reading, R.string.settings_section_reading_desc, Icons.Default.AutoStories),
+    ANNOTATIONS(R.string.settings_section_annotations, R.string.settings_section_annotations_desc, Icons.Default.BorderColor),
+    IMAGES(R.string.settings_section_images, R.string.settings_section_images_desc, Icons.Default.Image),
+    GENERAL(R.string.settings_section_general, R.string.settings_section_general_desc, Icons.Default.Tune),
+    ABOUT(R.string.settings_section_about, R.string.settings_section_about_desc, Icons.Default.Info)
 }
 
 @Composable
@@ -74,163 +81,273 @@ fun SettingsScreen(model: LectorViewModel, prefs: Preferences) {
     BackHandler(enabled = active != null && busy == null) { section = null }
 
     Column(Modifier.fillMaxSize()) {
-        TopHeading(active?.title ?: "Configuración", back = {
-            if (active == null) model.back() else section = null
-        }, titleLines = 2)
+        TopHeading(
+            title = if (active == null) stringResource(R.string.settings_title) else stringResource(active.titleRes),
+            back = { if (active == null) model.back() else section = null },
+            titleLines = 2
+        )
         if (active == null) {
-            Column(Modifier.fillMaxWidth().verticalScroll(hubScroll).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(hubScroll)
+                    .padding(start = LectorSpacing.lg, end = LectorSpacing.lg, top = LectorSpacing.md, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+            ) {
                 for (item in SettingsSection.entries) {
                     SectionCard(outlined = false) {
-                        SettingRow(item.icon, item.title, item.description, click = {
-                            if (item == SettingsSection.IMAGES) model.refreshCache()
-                            section = item
-                        }) {
+                        SettingRow(
+                            icon = item.icon,
+                            title = stringResource(item.titleRes),
+                            detail = stringResource(item.descriptionRes),
+                            click = {
+                                if (item == SettingsSection.IMAGES) model.refreshCache()
+                                section = item
+                            }
+                        ) {
                             Icon(Icons.Default.ChevronRight, null)
                         }
                     }
                 }
             }
         } else key(active) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = LectorSpacing.lg, end = LectorSpacing.lg, top = LectorSpacing.md, bottom = 112.dp)
+            ) {
                 SectionCard(outlined = false) {
                     when (active) {
                         SettingsSection.APPEARANCE -> {
                             val options = listOf(
-                                Triple(Appearance.DARK, Icons.Default.DarkMode, "Gris oscuro en toda la app."),
-                                Triple(Appearance.AMOLED, Icons.Default.Brightness2, "Fondo negro para pantallas OLED."),
-                                Triple(Appearance.SEPIA, Icons.Default.WbTwilight, "Superficies de tono cálido."),
-                                Triple(Appearance.LIGHT, Icons.Default.LightMode, "Gris claro en toda la app."),
-                                Triple(Appearance.SYSTEM, Icons.Default.Devices, "Sigue el modo claro u oscuro del dispositivo.")
+                                Triple(Appearance.DARK, Icons.Default.DarkMode, R.string.appearance_dark_desc),
+                                Triple(Appearance.AMOLED, Icons.Default.Brightness2, R.string.appearance_amoled_desc),
+                                Triple(Appearance.SEPIA, Icons.Default.WbTwilight, R.string.appearance_sepia_desc),
+                                Triple(Appearance.LIGHT, Icons.Default.LightMode, R.string.appearance_light_desc),
+                                Triple(Appearance.SYSTEM, Icons.Default.Devices, R.string.appearance_system_desc)
                             )
-                            for ((item, icon, detail) in options) {
-                                SelectedRow(icon, item.label, detail, item == prefs.appearance) { model.update { it.copy(appearance = item) } }
+                            for ((item, icon, detailRes) in options) {
+                                SelectedRow(icon, stringResource(item.labelRes), stringResource(detailRes), item == prefs.appearance) {
+                                    model.update { it.copy(appearance = item) }
+                                }
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 18.dp))
+                            HorizontalDivider(Modifier.padding(horizontal = LectorSpacing.lg))
                             if (Build.VERSION.SDK_INT >= 31) {
-                                ToggleRow(Icons.Default.Wallpaper, "Material You", "Usa los colores del fondo de pantalla.", prefs.accent == Accent.DYNAMIC) { enabled ->
+                                ToggleRow(
+                                    Icons.Default.Wallpaper,
+                                    stringResource(R.string.settings_material_you),
+                                    stringResource(R.string.settings_material_you_desc),
+                                    prefs.accent == Accent.DYNAMIC
+                                ) { enabled ->
                                     model.update { it.copy(accent = if (enabled) Accent.DYNAMIC else Accent.BLUE) }
                                 }
                             } else {
-                                SettingRow(Icons.Default.Wallpaper, "Material You", "Disponible desde Android 12.")
+                                SettingRow(
+                                    Icons.Default.Wallpaper,
+                                    stringResource(R.string.settings_material_you),
+                                    stringResource(R.string.settings_material_you_min_api)
+                                )
                             }
-                            ChooseRow(Icons.Default.Palette, "Color de acento", prefs.accent.label,
-                                Accent.entries.filterNot { it == Accent.DYNAMIC }, { it.label }, prefs.accent) { value ->
-                                model.update { it.copy(accent = value) }
-                            }
-                            ChooseRow(Icons.Default.DarkMode, "Tema de lectura del PDF", prefs.reading.label,
-                                Reading.entries, { it.label }, prefs.reading) { value ->
-                                model.update { it.copy(reading = value) }
-                            }
-                            SliderRow(Icons.Default.FormatSize, "Tamaño del texto", "${(prefs.textScale * 100).roundToInt()} %",
-                                prefs.textScale, .85f..1.3f, 8) { value -> model.update { it.copy(textScale = value) } }
+                            ChooseRow(
+                                icon = Icons.Default.Palette,
+                                title = stringResource(R.string.settings_accent_color),
+                                detail = stringResource(prefs.accent.labelRes),
+                                choices = Accent.entries.filterNot { it == Accent.DYNAMIC },
+                                label = { stringResource(it.labelRes) },
+                                chosen = prefs.accent
+                            ) { value -> model.update { it.copy(accent = value) } }
+                            ChooseRow(
+                                icon = Icons.Default.DarkMode,
+                                title = stringResource(R.string.settings_pdf_reading_theme),
+                                detail = stringResource(prefs.reading.labelRes),
+                                choices = Reading.entries,
+                                label = { stringResource(it.labelRes) },
+                                chosen = prefs.reading
+                            ) { value -> model.update { it.copy(reading = value) } }
+                            SliderRow(
+                                icon = Icons.Default.FormatSize,
+                                title = stringResource(R.string.settings_text_size),
+                                detail = stringResource(R.string.settings_percent_value, (prefs.textScale * 100).roundToInt()),
+                                value = prefs.textScale,
+                                range = .85f..1.3f,
+                                steps = 8
+                            ) { value -> model.update { it.copy(textScale = value) } }
                         }
                         SettingsSection.READING -> {
                             val themes = listOf(
-                                Triple(Reading.DAY, Icons.Default.LightMode, "Páginas con sus colores originales."),
-                                Triple(Reading.SEPIA, Icons.Default.WbTwilight, "Tono cálido para la lectura."),
-                                Triple(Reading.NIGHT, Icons.Default.DarkMode, "Páginas invertidas sobre fondo oscuro.")
+                                Triple(Reading.DAY, Icons.Default.LightMode, R.string.reading_day_desc),
+                                Triple(Reading.SEPIA, Icons.Default.WbTwilight, R.string.reading_sepia_desc),
+                                Triple(Reading.NIGHT, Icons.Default.DarkMode, R.string.reading_night_desc)
                             )
-                            for ((item, icon, detail) in themes) {
-                                SelectedRow(icon, item.label, detail, prefs.reading == item) { model.update { it.copy(reading = item) } }
+                            for ((item, icon, detailRes) in themes) {
+                                SelectedRow(icon, stringResource(item.labelRes), stringResource(detailRes), prefs.reading == item) {
+                                    model.update { it.copy(reading = item) }
+                                }
                             }
-                            ToggleRow(Icons.Default.AutoStories, "Página única", "Desliza entre páginas de una en una.", prefs.single) {
+                            ToggleRow(Icons.Default.AutoStories, stringResource(R.string.settings_single_page), stringResource(R.string.settings_single_page_desc), prefs.single) {
                                 model.update { old -> old.copy(single = it) }
                             }
-                            ToggleRow(Icons.Default.ViewColumn, "Doble página en horizontal",
-                                "Muestra dos páginas juntas al girar la pantalla.", prefs.twoPagesLandscape) {
+                            ToggleRow(Icons.Default.ViewColumn, stringResource(R.string.settings_two_pages_landscape), stringResource(R.string.settings_two_pages_landscape_desc), prefs.twoPagesLandscape) {
                                 model.update { old -> old.copy(twoPagesLandscape = it) }
                             }
-                            ToggleRow(Icons.Default.ScreenLockPortrait, "Mantener pantalla encendida", "Mientras tengas un PDF abierto.", prefs.keepOn) {
+                            ToggleRow(Icons.Default.ScreenLockPortrait, stringResource(R.string.reader_controls_keep_on), stringResource(R.string.settings_keep_on_desc), prefs.keepOn) {
                                 model.update { old -> old.copy(keepOn = it) }
                             }
-                            ToggleRow(Icons.Default.BrightnessMedium, "Brillo propio", "Ajusta el brillo del lector.", prefs.ownBrightness) {
+                            ToggleRow(Icons.Default.BrightnessMedium, stringResource(R.string.reader_controls_own_brightness), stringResource(R.string.settings_own_brightness_desc), prefs.ownBrightness) {
                                 model.update { old -> old.copy(ownBrightness = it) }
                             }
-                            if (prefs.ownBrightness) SliderRow(Icons.Default.BrightnessHigh, "Nivel de brillo", "${(prefs.brightness * 100).roundToInt()} %",
-                                prefs.brightness, .05f..1f) { value -> model.update { it.copy(brightness = value) } }
-                            ToggleRow(Icons.Default.FormatListNumbered, "Indicador de página", "Muestra el número y el total de páginas.", prefs.indicator) {
+                            if (prefs.ownBrightness) {
+                                SliderRow(
+                                    Icons.Default.BrightnessHigh,
+                                    stringResource(R.string.settings_brightness_level),
+                                    stringResource(R.string.settings_percent_value, (prefs.brightness * 100).roundToInt()),
+                                    prefs.brightness,
+                                    .05f..1f
+                                ) { value -> model.update { it.copy(brightness = value) } }
+                            }
+                            ToggleRow(Icons.Default.FormatListNumbered, stringResource(R.string.settings_page_indicator), stringResource(R.string.settings_page_indicator_desc), prefs.indicator) {
                                 model.update { old -> old.copy(indicator = it) }
                             }
-                            ToggleRow(Icons.Default.Fullscreen, "Pantalla completa", "Oculta las barras del sistema en el lector.", prefs.fullscreen) {
+                            ToggleRow(Icons.Default.Fullscreen, stringResource(R.string.reader_controls_fullscreen), stringResource(R.string.settings_fullscreen_desc), prefs.fullscreen) {
                                 model.update { old -> old.copy(fullscreen = it) }
                             }
-                            ToggleRow(Icons.Default.ScreenRotation, "Bloquear rotación", "Mantiene la orientación al leer.", prefs.lockRotation) {
+                            ToggleRow(Icons.Default.ScreenRotation, stringResource(R.string.reader_controls_lock_rotation), stringResource(R.string.settings_lock_rotation_desc), prefs.lockRotation) {
                                 model.update { old -> old.copy(lockRotation = it) }
                             }
                         }
                         SettingsSection.ANNOTATIONS -> {
-                            ChooseRow(Icons.Default.BorderColor, "Color de resaltado", prefs.highlight.label, MarkColor.entries, { it.label }, prefs.highlight) { value ->
-                                model.update { it.copy(highlight = value) }
-                            }
-                            ChooseRow(Icons.Default.FormatUnderlined, "Color de subrayado", prefs.underline.label, MarkColor.entries, { it.label }, prefs.underline) { value ->
-                                model.update { it.copy(underline = value) }
-                            }
-                            ToggleRow(Icons.Default.Save, "Guardar anotaciones automáticamente", "Conserva las anotaciones en la biblioteca.", prefs.autoSave) {
+                            ChooseRow(
+                                Icons.Default.BorderColor,
+                                stringResource(R.string.settings_highlight_color),
+                                stringResource(prefs.highlight.labelRes),
+                                MarkColor.entries,
+                                { stringResource(it.labelRes) },
+                                prefs.highlight
+                            ) { value -> model.update { it.copy(highlight = value) } }
+                            ChooseRow(
+                                Icons.Default.FormatUnderlined,
+                                stringResource(R.string.settings_underline_color),
+                                stringResource(prefs.underline.labelRes),
+                                MarkColor.entries,
+                                { stringResource(it.labelRes) },
+                                prefs.underline
+                            ) { value -> model.update { it.copy(underline = value) } }
+                            ToggleRow(Icons.Default.Save, stringResource(R.string.settings_autosave), stringResource(R.string.settings_autosave_desc), prefs.autoSave) {
                                 model.update { old -> old.copy(autoSave = it) }
                             }
                         }
                         SettingsSection.IMAGES -> {
-                            ChooseRow(Icons.Default.HighQuality, "Calidad de imagen", if (prefs.dpi == 300) "Alta · 300 dpi" else "Media · 200 dpi",
-                                listOf(300, 200), { if (it == 300) "Alta · 300 dpi" else "Media · 200 dpi" }, prefs.dpi) { value ->
-                                model.update { it.copy(dpi = value) }
-                            }
-                            SettingRow(Icons.Default.Folder, "Carpeta de destino", "Imágenes/Lector NX")
-                            ActionRow(Icons.Default.DeleteSweep, "Borrar caché de miniaturas", readableBytes(cache), model::clearCache)
+                            val dpiHigh = stringResource(R.string.settings_dpi_high)
+                            val dpiMedium = stringResource(R.string.settings_dpi_medium)
+                            ChooseRow(
+                                Icons.Default.HighQuality,
+                                stringResource(R.string.settings_image_quality),
+                                if (prefs.dpi == 300) dpiHigh else dpiMedium,
+                                listOf(300, 200),
+                                { if (it == 300) dpiHigh else dpiMedium },
+                                prefs.dpi
+                            ) { value -> model.update { it.copy(dpi = value) } }
+                            SettingRow(Icons.Default.Folder, stringResource(R.string.settings_dest_folder), stringResource(R.string.share_folder_name))
+                            ActionRow(Icons.Default.DeleteSweep, stringResource(R.string.settings_clear_cache), readableBytes(cache), model::clearCache)
                         }
                         SettingsSection.GENERAL -> {
-                            SettingRow(Icons.Default.Language, "Idioma", "Español")
-                            ActionRow(Icons.Default.RestartAlt, "Restaurar valores por defecto", "Restablece la configuración.") { restore = true }
+                            SettingRow(Icons.Default.Language, stringResource(R.string.settings_language), stringResource(R.string.settings_language_spanish))
+                            ActionRow(Icons.Default.RestartAlt, stringResource(R.string.settings_reset), stringResource(R.string.settings_reset_desc)) { restore = true }
                         }
                         SettingsSection.ABOUT -> {
-                            Row(Modifier.padding(17.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Image(painterResource(R.drawable.ic_lector), "Icono de Lector NX", Modifier.size(50.dp))
+                            Row(
+                                modifier = Modifier.padding(LectorSpacing.lg),
+                                horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(painterResource(R.drawable.ic_lector), stringResource(R.string.settings_about_icon_cd), Modifier.size(48.dp))
                                 Column {
-                                    Text("Lector NX", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                    Text("Versión ${BuildConfig.VERSION_NAME} · Compilación ${BuildConfig.VERSION_CODE}", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodyMedium)
+                                    Text(stringResource(R.string.settings_about_brand), style = MaterialTheme.typography.titleLargeEmphasized)
+                                    Text(
+                                        text = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                 }
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            Text("Historial de cambios por versión", Modifier.padding(start = 17.dp, top = 15.dp),
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HorizontalDivider(Modifier.padding(horizontal = LectorSpacing.lg))
+                            Text(
+                                text = stringResource(R.string.settings_about_changelog),
+                                modifier = Modifier.padding(start = LectorSpacing.lg, top = LectorSpacing.lg),
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             for (release in releases) {
                                 var expanded by rememberSaveable(release.version) { mutableStateOf(false) }
-                                SettingRow(Icons.Default.Update, "Versión ${release.version}", release.date, { expanded = !expanded }) {
-                                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (expanded) "Contraer" else "Expandir")
+                                SettingRow(
+                                    Icons.Default.Update,
+                                    stringResource(R.string.settings_about_release_title, release.version),
+                                    release.date,
+                                    { expanded = !expanded }
+                                ) {
+                                    Icon(
+                                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = stringResource(if (expanded) R.string.common_collapse else R.string.common_expand)
+                                    )
                                 }
-                                AnimatedVisibility(expanded) {
-                                    Column(Modifier.padding(start = 22.dp, end = 18.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                AnimatedVisibility(
+                                    visible = expanded,
+                                    enter = LectorMotion.expandEnter(),
+                                    exit = LectorMotion.collapseExit()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(start = LectorSpacing.xxl, end = LectorSpacing.lg, bottom = LectorSpacing.sm),
+                                        verticalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
+                                    ) {
                                         for (entry in release.changes) Text("• $entry", style = MaterialTheme.typography.bodyMedium)
                                     }
                                 }
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            SettingRow(Icons.Default.PrivacyTip, "Privacidad", "Tus PDF no salen de tu teléfono. La app no usa internet.")
+                            HorizontalDivider(Modifier.padding(horizontal = LectorSpacing.lg))
+                            SettingRow(
+                                Icons.Default.PrivacyTip,
+                                stringResource(R.string.settings_about_privacy),
+                                stringResource(R.string.settings_about_privacy_desc)
+                            )
                         }
                     }
                 }
             }
         }
     }
-    if (restore) AlertDialog(onDismissRequest = { restore = false }, title = { Text("¿Restaurar la configuración?") },
-        text = { Text("Se aplicarán los valores iniciales de Lector NX.") }, confirmButton = {
-            Button(onClick = { model.reset(); restore = false }) { Text("Restaurar") }
-        }, dismissButton = { TextButton(onClick = { restore = false }) { Text("Cancelar") } })
+    if (restore) {
+        AlertDialog(
+            onDismissRequest = { restore = false },
+            title = { Text(stringResource(R.string.settings_reset_title), style = MaterialTheme.typography.headlineSmallEmphasized) },
+            text = { Text(stringResource(R.string.settings_reset_message)) },
+            confirmButton = {
+                Button(onClick = { model.reset(); restore = false }) { Text(stringResource(R.string.settings_reset_confirm)) }
+            },
+            dismissButton = { TextButton(onClick = { restore = false }) { Text(stringResource(R.string.common_cancel)) } }
+        )
+    }
 }
 
 @Composable
 private fun SettingRow(icon: ImageVector, title: String, detail: String, click: (() -> Unit)? = null, end: (@Composable () -> Unit)? = null) {
-    ListItem(headlineContent = { Text(title, fontWeight = FontWeight.Medium) }, supportingContent = { Text(detail) },
-        leadingContent = { IconBadge(icon, round = true) }, trailingContent = end,
+    ListItem(
+        headlineContent = { Text(title, style = MaterialTheme.typography.titleSmallEmphasized) },
+        supportingContent = { Text(detail) },
+        leadingContent = { IconBadge(icon, round = true) },
+        trailingContent = end,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(onClick = click) else Modifier))
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = LectorSpacing.minTouchTarget)
+            .then(if (click != null) Modifier.clickable(onClick = click) else Modifier)
+    )
 }
 
 @Composable
 private fun SelectedRow(icon: ImageVector, title: String, detail: String, selected: Boolean, click: () -> Unit) {
     SettingRow(icon, title, detail, click) {
-        if (selected) Icon(Icons.Default.CheckCircle, "Seleccionado", tint = MaterialTheme.colorScheme.primary)
+        if (selected) Icon(Icons.Default.CheckCircle, stringResource(R.string.common_selected), tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -240,24 +357,52 @@ private fun ToggleRow(icon: ImageVector, title: String, detail: String, checked:
 }
 
 @Composable
-private fun SliderRow(icon: ImageVector, title: String, detail: String, value: Float, range: ClosedFloatingPointRange<Float>,
-                      steps: Int = 0, change: (Float) -> Unit) {
+private fun SliderRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+    change: (Float) -> Unit
+) {
     var local by remember(value) { mutableFloatStateOf(value) }
     SettingRow(icon, title, detail)
-    Slider(local, { local = it }, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
-        valueRange = range, steps = steps, onValueChangeFinished = { change(local) })
+    Slider(
+        value = local,
+        onValueChange = { local = it },
+        modifier = Modifier.padding(start = LectorSpacing.xl, end = LectorSpacing.xl, bottom = LectorSpacing.sm),
+        valueRange = range,
+        steps = steps,
+        onValueChangeFinished = { change(local) }
+    )
 }
 
 @Composable
-private fun <T> ChooseRow(icon: ImageVector, title: String, detail: String, choices: List<T>, label: (T) -> String,
-                          chosen: T, set: (T) -> Unit) {
+private fun <T> ChooseRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    choices: List<T>,
+    label: @Composable (T) -> String,
+    chosen: T,
+    set: (T) -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
     SettingRow(icon, title, detail, { expanded = true }) {
         Box {
             Icon(Icons.Default.ExpandMore, null)
             DropdownMenu(expanded, { expanded = false }) {
-                for (option in choices) DropdownMenuItem(text = { Text(label(option)) }, onClick = { set(option); expanded = false },
-                    trailingIcon = { if (option == chosen) Icon(Icons.Default.Check, "Seleccionado") })
+                for (option in choices) {
+                    val optionLabel = label(option)
+                    DropdownMenuItem(
+                        text = { Text(optionLabel) },
+                        onClick = { set(option); expanded = false },
+                        trailingIcon = {
+                            if (option == chosen) Icon(Icons.Default.Check, stringResource(R.string.common_selected))
+                        }
+                    )
+                }
             }
         }
     }

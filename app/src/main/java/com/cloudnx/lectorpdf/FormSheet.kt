@@ -15,26 +15,45 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 
 @Composable
-fun FormSheet(fields: List<FormField>, values: Map<String, List<String>>, change: (String, List<String>) -> Unit,
-              dismiss: () -> Unit, save: () -> Unit) {
+fun FormSheet(
+    fields: List<FormField>,
+    values: Map<String, List<String>>,
+    change: (String, List<String>) -> Unit,
+    dismiss: () -> Unit,
+    save: () -> Unit
+) {
     ModalBottomSheet(onDismissRequest = dismiss) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Formulario", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.form_title),
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                modifier = Modifier.weight(1f)
+            )
             Button(onClick = save) {
-                Icon(Icons.Default.SaveAlt, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Guardar formulario")
+                Icon(Icons.Default.SaveAlt, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(LectorSpacing.sm))
+                Text(stringResource(R.string.form_save_button))
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp).imePadding(),
-            contentPadding = PaddingValues(start = 17.dp, end = 17.dp, top = 12.dp, bottom = 25.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).imePadding(),
+            contentPadding = PaddingValues(
+                start = LectorSpacing.lg,
+                end = LectorSpacing.lg,
+                top = LectorSpacing.md,
+                bottom = LectorSpacing.xxl
+            ),
+            verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+        ) {
             items(fields, key = FormField::name) { field ->
                 val fieldValue = values[field.name] ?: field.values
                 FormControl(field, fieldValue) { change(field.name, it) }
@@ -47,47 +66,75 @@ fun FormSheet(fields: List<FormField>, values: Map<String, List<String>>, change
 private fun FormControl(field: FormField, values: List<String>, change: (List<String>) -> Unit) {
     val current = values.firstOrNull().orEmpty()
     SectionCard {
-        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(field.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)) {
+                Text(
+                    text = field.label,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    modifier = Modifier.weight(1f)
+                )
                 if (field.readOnly) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(15.dp))
-                    Text("Solo lectura", style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Default.Lock, null, Modifier.size(16.dp))
+                    Text(stringResource(R.string.form_read_only), style = MaterialTheme.typography.labelSmall)
                 }
             }
             when (field.kind) {
                 FieldType.TEXT, FieldType.MULTILINE -> OutlinedTextField(
-                    current, {
-                        if (field.maxLength <= 0 || it.length <= field.maxLength) change(listOf(it))
-                    }, Modifier.fillMaxWidth(), readOnly = field.readOnly, singleLine = field.kind == FieldType.TEXT,
+                    value = current,
+                    onValueChange = { if (field.maxLength <= 0 || it.length <= field.maxLength) change(listOf(it)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    readOnly = field.readOnly,
+                    singleLine = field.kind == FieldType.TEXT,
                     minLines = if (field.kind == FieldType.MULTILINE) 3 else 1,
-                    label = { Text("Valor") })
+                    label = { Text(stringResource(R.string.form_value_label)) }
+                )
                 FieldType.CHECK -> {
                     val checked = current.isNotBlank() && !current.equals("Off", true)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = !field.readOnly, role = Role.Checkbox) {
-                        change(listOf(if (it) "On" else "Off"))
-                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = LectorSpacing.minTouchTarget)
+                            .toggleable(checked, enabled = !field.readOnly, role = Role.Checkbox) {
+                                change(listOf(if (it) "On" else "Off"))
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Checkbox(checked, onCheckedChange = null, enabled = !field.readOnly)
-                        Text(if (checked) "Marcada" else "Sin marcar", Modifier.padding(start = 10.dp))
+                        Text(
+                            text = stringResource(if (checked) R.string.form_checked else R.string.form_unchecked),
+                            modifier = Modifier.padding(start = LectorSpacing.md)
+                        )
                     }
                 }
                 FieldType.RADIO -> for (item in field.options) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !field.readOnly, role = Role.RadioButton) {
-                        change(listOf(item.value))
-                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = LectorSpacing.minTouchTarget)
+                            .clickable(enabled = !field.readOnly, role = Role.RadioButton) { change(listOf(item.value)) },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         RadioButton(item.value == current, onClick = null, enabled = !field.readOnly)
-                        Text(item.label, Modifier.padding(start = 10.dp))
+                        Text(item.label, Modifier.padding(start = LectorSpacing.md))
                     }
                 }
                 FieldType.CHOICE, FieldType.LIST -> if (field.multiple) {
                     for (item in field.options) {
                         val selected = item.value in values
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(selected, enabled = !field.readOnly, role = Role.Checkbox) {
-                            change(if (it) values + item.value else values - item.value)
-                        }, verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = LectorSpacing.minTouchTarget)
+                                .toggleable(selected, enabled = !field.readOnly, role = Role.Checkbox) {
+                                    change(if (it) values + item.value else values - item.value)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Checkbox(selected, onCheckedChange = null, enabled = !field.readOnly)
-                            Text(item.label, Modifier.padding(start = 10.dp))
+                            Text(item.label, Modifier.padding(start = LectorSpacing.md))
                         }
                     }
                 } else {
@@ -95,25 +142,39 @@ private fun FormControl(field: FormField, values: List<String>, change: (List<St
                     val label = field.options.firstOrNull { it.value == current }?.label ?: current
                     Box(Modifier.fillMaxWidth()) {
                         if (field.editableChoice) {
-                            OutlinedTextField(label, { change(listOf(it)) }, Modifier.fillMaxWidth(), readOnly = field.readOnly, singleLine = true,
-                                label = { Text("Valor") }, trailingIcon = {
+                            OutlinedTextField(
+                                value = label,
+                                onValueChange = { change(listOf(it)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                readOnly = field.readOnly,
+                                singleLine = true,
+                                label = { Text(stringResource(R.string.form_value_label)) },
+                                trailingIcon = {
                                     IconButton(onClick = { open = true }, enabled = !field.readOnly) {
-                                        Icon(Icons.Default.ArrowDropDown, "Ver opciones")
+                                        Icon(Icons.Default.ArrowDropDown, stringResource(R.string.form_see_options_cd))
                                     }
-                                })
+                                }
+                            )
                         } else {
                             OutlinedButton(onClick = { open = true }, enabled = !field.readOnly) {
-                                Text(label.ifBlank { "Elegir una opción" })
+                                Text(label.ifBlank { stringResource(R.string.form_choose_option) })
                                 Icon(Icons.Default.ArrowDropDown, null)
                             }
                         }
                         DropdownMenu(open, { open = false }) {
-                            for (item in field.options) DropdownMenuItem(text = { Text(item.label) },
-                                onClick = { change(listOf(item.value)); open = false })
+                            for (item in field.options) {
+                                DropdownMenuItem(
+                                    text = { Text(item.label) },
+                                    onClick = { change(listOf(item.value)); open = false }
+                                )
+                            }
                         }
                     }
                 }
-                FieldType.OTHER -> Text(current.ifBlank { "Sin valor" }, style = MaterialTheme.typography.bodyMedium)
+                FieldType.OTHER -> Text(
+                    text = current.ifBlank { stringResource(R.string.form_no_value) },
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         }
     }

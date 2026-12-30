@@ -28,18 +28,18 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
-enum class ToolMode(val label: String, val filename: String) {
-    MERGE("Unir PDF", "PDF unidos.pdf"),
-    EXTRACT("Extraer páginas", "Páginas extraídas.pdf"),
-    ROTATE("Rotar páginas", "PDF rotado.pdf"),
-    DELETE("Borrar páginas", "PDF sin páginas seleccionadas.pdf"),
-    REORDER("Reordenar páginas", "PDF reordenado.pdf"),
-    SPLIT("Dividir PDF", "PDF dividido.zip"),
-    OCR("Reconocer texto (OCR)", "PDF con texto reconocido.pdf"),
-    PRINT("Imprimir", ""),
-    COMPRESS("Comprimir PDF", "PDF comprimido.pdf"),
-    PDF_TO_IMAGE("PDF a imagen", ""),
-    IMAGE_TO_PDF("Imagen a PDF", "Imágenes convertidas.pdf")
+enum class ToolMode(@get:androidx.annotation.StringRes val labelRes: Int, val filename: String) {
+    MERGE(R.string.tool_merge_label, "PDF unidos.pdf"),
+    EXTRACT(R.string.tool_extract_label, "Páginas extraídas.pdf"),
+    ROTATE(R.string.tool_rotate_label, "PDF rotado.pdf"),
+    DELETE(R.string.tool_delete_label, "PDF sin páginas seleccionadas.pdf"),
+    REORDER(R.string.tool_reorder_label, "PDF reordenado.pdf"),
+    SPLIT(R.string.tool_split_label, "PDF dividido.zip"),
+    OCR(R.string.tool_ocr_label, "PDF con texto reconocido.pdf"),
+    PRINT(R.string.tool_print_label, ""),
+    COMPRESS(R.string.tool_compress_label, "PDF comprimido.pdf"),
+    PDF_TO_IMAGE(R.string.tool_pdf_to_image_label, ""),
+    IMAGE_TO_PDF(R.string.tool_image_to_pdf_label, "Imágenes convertidas.pdf")
 }
 
 enum class ImageFormat(val extension: String, val mime: String, val compression: Bitmap.CompressFormat, val quality: Int) {

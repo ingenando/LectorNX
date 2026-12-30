@@ -321,16 +321,21 @@ private fun PageSurface(
     val finishStroke by rememberUpdatedState(onStroke)
     val stroke = remember(index, inkMode) { mutableStateListOf<Offset>() }
 
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val pageDescription = androidx.compose.ui.res.stringResource(R.string.reader_page_cd, index + 1)
+    val showControlsLabel = androidx.compose.ui.res.stringResource(R.string.reader_show_controls_action)
+    val noSelectableTextMessage = androidx.compose.ui.res.stringResource(R.string.notice_no_selectable_text_page)
+
     fun origin(container: Float, page: Float, position: Float): Float =
         if (container >= page) (container - page) / 2f else (container - page) * position
 
     Box(modifier.semantics {
-        contentDescription = "Página ${index + 1} del PDF"
-        onClick(label = "Mostrar controles de lectura") { onReveal(); true }
+        contentDescription = pageDescription
+        onClick(label = showControlsLabel) { onReveal(); true }
         customActions = session.info.links[index].orEmpty().map { link ->
             val label = when (val target = link.target) {
-                is PdfTarget.Internal -> "Ir a la página ${target.location.page + 1}"
-                is PdfTarget.Web -> "Abrir enlace ${android.net.Uri.parse(target.url).host.orEmpty()}"
+                is PdfTarget.Internal -> resources.getString(R.string.reader_go_to_page_action, target.location.page + 1)
+                is PdfTarget.Web -> resources.getString(R.string.reader_open_link_action, android.net.Uri.parse(target.url).host.orEmpty())
             }
             CustomAccessibilityAction(label) { onAccessibleLink(link.target); true }
         }
@@ -381,7 +386,7 @@ private fun PageSurface(
                         try {
                             val loaded = model.text(session, index)
                             text = loaded
-                            if (loaded.glyphs.isEmpty()) model.notice("Esta página no tiene texto seleccionable.")
+                            if (loaded.glyphs.isEmpty()) model.notice(noSelectableTextMessage)
                             else publishSelection()
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (failure: Exception) { model.notice(pdfError(failure)) }

@@ -6,15 +6,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.MergeType
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,17 +28,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 import kotlin.math.abs
 
 private fun ToolMode.icon(): ImageVector = when (this) {
-    ToolMode.MERGE -> Icons.Default.MergeType
-    ToolMode.EXTRACT -> Icons.Default.CallSplit
-    ToolMode.ROTATE -> Icons.Default.RotateRight
+    ToolMode.MERGE -> Icons.AutoMirrored.Filled.MergeType
+    ToolMode.EXTRACT -> Icons.AutoMirrored.Filled.CallSplit
+    ToolMode.ROTATE -> Icons.AutoMirrored.Filled.RotateRight
     ToolMode.DELETE -> Icons.Default.DeleteOutline
     ToolMode.REORDER -> Icons.Default.Reorder
     ToolMode.SPLIT -> Icons.Default.ContentCut
@@ -44,32 +51,33 @@ private fun ToolMode.icon(): ImageVector = when (this) {
     ToolMode.IMAGE_TO_PDF -> Icons.Default.PictureAsPdf
 }
 
+private fun ToolMode.detailRes(): Int = when (this) {
+    ToolMode.MERGE -> R.string.tool_merge_detail
+    ToolMode.EXTRACT -> R.string.tool_extract_detail
+    ToolMode.ROTATE -> R.string.tool_rotate_detail
+    ToolMode.DELETE -> R.string.tool_delete_detail
+    ToolMode.REORDER -> R.string.tool_reorder_detail
+    ToolMode.SPLIT -> R.string.tool_split_detail
+    ToolMode.OCR -> R.string.tool_ocr_detail
+    ToolMode.PRINT -> R.string.tool_print_detail
+    ToolMode.COMPRESS -> R.string.tool_compress_detail
+    ToolMode.PDF_TO_IMAGE -> R.string.tool_pdf_to_image_detail
+    ToolMode.IMAGE_TO_PDF -> R.string.tool_image_to_pdf_detail
+}
+
 @Composable
 fun ToolActions(open: (ToolMode) -> Unit) {
     SectionCard {
         ToolMode.entries.forEachIndexed { index, mode ->
-            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            val detail = when (mode) {
-                ToolMode.MERGE -> "Combina documentos en el orden que elijas."
-                ToolMode.EXTRACT -> "Crea un PDF con las páginas seleccionadas."
-                ToolMode.ROTATE -> "Cambia la orientación de una o varias páginas."
-                ToolMode.DELETE -> "Quita páginas seleccionadas de una copia."
-                ToolMode.REORDER -> "Cambia el orden de las páginas con las flechas."
-                ToolMode.SPLIT -> "Divide un documento en varios PDF dentro de un ZIP."
-                ToolMode.OCR -> "Añade texto seleccionable a páginas escaneadas. Funciona sin conexión."
-                ToolMode.PRINT -> "Envía el documento al servicio de impresión de Android."
-                ToolMode.COMPRESS -> "Reduce imágenes en una copia y conserva el texto."
-                ToolMode.PDF_TO_IMAGE -> "Convierte páginas a PNG o JPG."
-                ToolMode.IMAGE_TO_PDF -> "Crea un PDF con una imagen por página."
-            }
-            ActionRow(mode.icon(), mode.label, detail) { open(mode) }
+            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = LectorSpacing.lg), color = MaterialTheme.colorScheme.outlineVariant)
+            ActionRow(mode.icon(), stringResource(mode.labelRes), stringResource(mode.detailRes())) { open(mode) }
         }
     }
 }
 
 @Composable
 fun ToolsScreen(model: LectorViewModel) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val state by model.tool.collectAsStateWithLifecycle()
     val mode = state.mode
     var range by remember { mutableStateOf(false) }
@@ -88,31 +96,55 @@ fun ToolsScreen(model: LectorViewModel) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopHeading(mode?.label ?: "Herramientas", model::back)
+        TopHeading(if (mode == null) stringResource(R.string.tools_title) else stringResource(mode.labelRes), model::back)
         if (mode == null) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SectionLabel("Editar PDF")
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = LectorSpacing.lg, end = LectorSpacing.lg, top = LectorSpacing.lg, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+            ) {
+                SectionLabel(stringResource(R.string.tools_section_edit))
                 ToolActions(model::changeTool)
             }
         } else if (mode == ToolMode.PRINT) {
-            SimplePdfTool(state, { open.launch(pdfPicker()) }, "Imprimir") {
+            SimplePdfTool(state, { open.launch(pdfPicker()) }, stringResource(R.string.tool_print_label)) {
                 model.preparePrint { printPdf(context, model, it) }
             }
         } else if (mode == ToolMode.COMPRESS) {
-            SimplePdfTool(state, { open.launch(pdfPicker()) }, "Guardar copia comprimida") { create.launch(mode.filename) }
+            SimplePdfTool(state, { open.launch(pdfPicker()) }, stringResource(R.string.tool_save_compressed)) { create.launch(mode.filename) }
         } else if (mode == ToolMode.SPLIT) {
             val count = state.files.singleOrNull()?.sizes?.size ?: 0
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                FilledTonalButton(onClick = { open.launch(pdfPicker()) }) { Text(if (count == 0) "Elegir PDF" else "Cambiar PDF") }
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+            ) {
+                FilledTonalButton(onClick = { open.launch(pdfPicker()) }) {
+                    Text(stringResource(if (count == 0) R.string.tool_choose_pdf else R.string.tool_change_pdf))
+                }
                 state.files.singleOrNull()?.let { Text(it.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 if (count > 1) {
                     val length = partLength.toIntOrNull()?.takeIf { it in 1 until count }
-                    OutlinedTextField(partLength, { partLength = it }, label = { Text("Páginas por archivo") },
-                        supportingText = { Text(length?.let { "${1 + (count - 1) / it} archivos PDF en el ZIP" } ?: "Usa un número de 1 a ${count - 1}.") },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true, isError = length == null)
-                    Button(onClick = { archive.launch(mode.filename) }, enabled = length != null) { Text("Guardar ZIP") }
-                } else if (count == 1) Text("Elige un documento con al menos dos páginas.")
+                    OutlinedTextField(
+                        value = partLength,
+                        onValueChange = { partLength = it },
+                        label = { Text(stringResource(R.string.tool_split_pages_per_file)) },
+                        supportingText = {
+                            Text(
+                                length?.let { stringResource(R.string.tool_split_zip_count, 1 + (count - 1) / it) }
+                                    ?: stringResource(R.string.tool_split_range_hint, count - 1)
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = length == null
+                    )
+                    Button(onClick = { archive.launch(mode.filename) }, enabled = length != null) {
+                        Text(stringResource(R.string.tool_save_zip))
+                    }
+                } else if (count == 1) {
+                    Text(stringResource(R.string.tool_split_min_pages))
+                }
             }
         } else if (mode == ToolMode.PDF_TO_IMAGE) {
             PdfToImages(model, state) { open.launch(pdfPicker()) }
@@ -127,50 +159,83 @@ fun ToolsScreen(model: LectorViewModel) {
                 ToolMode.ROTATE -> state.rotations.isNotEmpty()
                 ToolMode.DELETE -> state.selected.isNotEmpty() && state.selected.size < pages
                 ToolMode.REORDER -> state.order.withIndex().any { (index, page) -> page != index }
-                else -> false
+                ToolMode.SPLIT, ToolMode.PRINT, ToolMode.COMPRESS, ToolMode.PDF_TO_IMAGE, ToolMode.IMAGE_TO_PDF -> false
             }
             val outputPages = when (mode) {
                 ToolMode.EXTRACT -> state.selected.size
                 ToolMode.DELETE -> pages - state.selected.size
                 else -> pages
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+            ) {
                 FilledTonalButton(onClick = { open.launch(pdfPicker(merged)) }) {
-                    Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text(if (merged && state.files.isNotEmpty()) "Añadir PDF" else if (merged) "Elegir PDF" else if (pages == 0) "Elegir PDF" else "Cambiar PDF")
+                    Icon(Icons.Default.FolderOpen, null, Modifier.size(LectorSpacing.iconSizeSm))
+                    Spacer(Modifier.width(LectorSpacing.sm))
+                    Text(
+                        stringResource(
+                            when {
+                                merged && state.files.isNotEmpty() -> R.string.tool_add_pdf
+                                merged || pages == 0 -> R.string.tool_choose_pdf
+                                else -> R.string.tool_change_pdf
+                            }
+                        )
+                    )
                 }
-                if (pages > 0) Text(if (merged) "$pages páginas en total" else "$pages páginas",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (pages > 0) {
+                    Text(
+                        text = if (merged) stringResource(R.string.common_page_count_total, pages)
+                        else stringResource(R.string.common_page_count_other, pages),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
             if (state.files.isEmpty()) {
-                Column(Modifier.weight(1f).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (merged) "Elige dos o más documentos." else "Elige un documento para ver sus páginas.")
+                Column(Modifier.weight(1f).padding(LectorSpacing.lg), verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)) {
+                    Text(stringResource(if (merged) R.string.tool_merge_empty else R.string.tool_single_empty))
                 }
             } else if (merged) {
-                Text("Mantén pulsado el asa y arrastra para cambiar el orden.", Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.tool_merge_drag_hint),
+                    modifier = Modifier.padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.sm),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = LectorSpacing.lg, vertical = LectorSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                ) {
                     itemsIndexed(state.files, key = { _, file -> file.source.uri }) { index, file ->
                         MergeRow(model, file, index, state.files.size)
                     }
                 }
             } else if (mode == ToolMode.REORDER) {
                 val input = state.files.single()
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(LectorSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                ) {
                     itemsIndexed(state.order, key = { _, page -> page }) { index, page ->
                         SectionCard {
-                            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Thumbnail(input.source.file.path to page, Modifier.width(44.dp).height(54.dp)) { model.repository.toolThumb(input, page) }
-                                Text("Página ${page + 1}", Modifier.weight(1f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(LectorSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                            ) {
+                                Thumbnail(input.source.file.path to page, Modifier.width(44.dp).height(56.dp)) {
+                                    model.repository.toolThumb(input, page)
+                                }
+                                Text(stringResource(R.string.common_page_number, page + 1), Modifier.weight(1f))
                                 IconButton(onClick = { model.moveToolPage(index, index - 1) }, enabled = index > 0) {
-                                    Icon(Icons.Default.KeyboardArrowUp, "Mover página ${page + 1} arriba")
+                                    Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.tool_move_page_up_cd, page + 1))
                                 }
                                 IconButton(onClick = { model.moveToolPage(index, index + 1) }, enabled = index < state.order.lastIndex) {
-                                    Icon(Icons.Default.KeyboardArrowDown, "Mover página ${page + 1} abajo")
+                                    Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.tool_move_page_down_cd, page + 1))
                                 }
                             }
                         }
@@ -178,47 +243,86 @@ fun ToolsScreen(model: LectorViewModel) {
                 }
             } else {
                 val input = state.files.single()
-                Text(input.source.name, Modifier.padding(horizontal = 18.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = { model.selectPages((0 until pages).toSet()) }, label = { Text("Todas") },
-                        leadingIcon = { Icon(Icons.Default.SelectAll, null, Modifier.size(17.dp)) })
-                    AssistChip(onClick = { model.selectPages(emptySet()) }, label = { Text("Ninguna") })
-                    if (mode in setOf(ToolMode.EXTRACT, ToolMode.DELETE, ToolMode.OCR)) AssistChip(onClick = { range = true }, label = { Text("Introducir rango") },
-                        leadingIcon = { Icon(Icons.Default.Numbers, null, Modifier.size(17.dp)) })
+                Text(
+                    text = input.source.name,
+                    modifier = Modifier.padding(horizontal = LectorSpacing.lg),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMediumEmphasized
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                ) {
+                    AssistChip(
+                        onClick = { model.selectPages((0 until pages).toSet()) },
+                        label = { Text(stringResource(R.string.tool_select_all)) },
+                        leadingIcon = { Icon(Icons.Default.SelectAll, null, Modifier.size(18.dp)) }
+                    )
+                    AssistChip(
+                        onClick = { model.selectPages(emptySet()) },
+                        label = { Text(stringResource(R.string.tool_select_none)) }
+                    )
+                    if (mode in setOf(ToolMode.EXTRACT, ToolMode.DELETE, ToolMode.OCR)) {
+                        AssistChip(
+                            onClick = { range = true },
+                            label = { Text(stringResource(R.string.tool_enter_range)) },
+                            leadingIcon = { Icon(Icons.Default.Numbers, null, Modifier.size(18.dp)) }
+                        )
+                    }
                 }
                 if (mode == ToolMode.ROTATE) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((angle, icon, label) in listOf(Triple(-90, Icons.Default.RotateLeft, "−90°"),
-                            Triple(90, Icons.Default.RotateRight, "+90°"), Triple(180, Icons.Default.Sync, "180°"))) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = LectorSpacing.lg),
+                        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                    ) {
+                        for ((angle, icon, labelRes) in listOf(
+                            Triple(-90, Icons.AutoMirrored.Filled.RotateLeft, R.string.tool_rotate_minus_90),
+                            Triple(90, Icons.AutoMirrored.Filled.RotateRight, R.string.tool_rotate_plus_90),
+                            Triple(180, Icons.Default.Sync, R.string.tool_rotate_180)
+                        )) {
                             OutlinedButton(onClick = { model.rotatePages(angle) }, enabled = state.selected.isNotEmpty()) {
                                 Icon(icon, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(label)
+                                Spacer(Modifier.width(LectorSpacing.xs))
+                                Text(stringResource(labelRes))
                             }
                         }
                     }
                 }
-                LazyVerticalGrid(GridCells.Adaptive(105.dp), Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(104.dp),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(LectorSpacing.lg),
+                    horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                ) {
                     items(pages) { page ->
                         val chosen = page in state.selected
-                        Surface(shape = MaterialTheme.shapes.medium,
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
                             color = if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(1.dp, if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.clickable {
                                 model.selectPages(if (chosen) state.selected - page else state.selected + page)
-                            }) {
-                            Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            }
+                        ) {
+                            Column(Modifier.padding(LectorSpacing.sm), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Thumbnail(input.source.file.path to page, Modifier.fillMaxWidth().height(108.dp), state.rotations[page] ?: 0) {
                                     model.repository.toolThumb(input, page)
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    if (chosen) Icon(Icons.Default.CheckCircle, "Seleccionada", Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.primary)
-                                    Text("Página ${page + 1}", Modifier.padding(vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)) {
+                                    if (chosen) Icon(
+                                        Icons.Default.CheckCircle,
+                                        stringResource(R.string.tool_page_selected_cd),
+                                        Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.common_page_number, page + 1),
+                                        modifier = Modifier.padding(vertical = LectorSpacing.xs),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                             }
                         }
@@ -226,21 +330,37 @@ fun ToolsScreen(model: LectorViewModel) {
                 }
             }
             Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (mode == ToolMode.ROTATE) "${state.rotations.size} giradas" else "$outputPages páginas",
-                        Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                ) {
+                    Text(
+                        text = if (mode == ToolMode.ROTATE) stringResource(R.string.tool_rotated_count, state.rotations.size)
+                        else stringResource(R.string.common_page_count_other, outputPages),
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     Button(onClick = { create.launch(mode.filename) }, enabled = ready) {
                         Icon(Icons.Default.SaveAlt, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text(if (mode == ToolMode.OCR) "Reconocer y guardar" else "Guardar PDF")
+                        Spacer(Modifier.width(LectorSpacing.sm))
+                        Text(stringResource(if (mode == ToolMode.OCR) R.string.tool_ocr_run else R.string.tool_save_pdf))
                     }
                 }
             }
             if (range) {
-                InputDialog("Seleccionar por rango", "Ejemplo 1-3,5", "", { range = false }, {
-                    parseRange(it, pages)?.let(model::selectPages)
-                }, KeyboardType.Text, { parseRange(it, pages) != null }, "Usa números de 1 a $pages.", "Seleccionar")
+                InputDialog(
+                    title = stringResource(R.string.tool_range_title),
+                    field = stringResource(R.string.tool_range_example),
+                    initial = "",
+                    dismiss = { range = false },
+                    submit = { parseRange(it, pages)?.let(model::selectPages) },
+                    keyboard = KeyboardType.Text,
+                    valid = { parseRange(it, pages) != null },
+                    error = stringResource(R.string.tool_range_error, pages),
+                    action = stringResource(R.string.tool_range_action)
+                )
             }
         }
     }
@@ -248,12 +368,17 @@ fun ToolsScreen(model: LectorViewModel) {
 
 @Composable
 private fun SimplePdfTool(state: ToolState, choose: () -> Unit, label: String, run: () -> Unit) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+    ) {
         val input = state.files.singleOrNull()
-        FilledTonalButton(onClick = choose) { Text(if (input == null) "Elegir PDF" else "Cambiar PDF") }
+        FilledTonalButton(onClick = choose) {
+            Text(stringResource(if (input == null) R.string.tool_choose_pdf else R.string.tool_change_pdf))
+        }
         if (input != null) {
             Text(input.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${input.sizes.size} páginas", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.common_page_count_other, input.sizes.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = run) { Text(label) }
         }
     }
@@ -267,42 +392,68 @@ private fun MergeRow(model: LectorViewModel, file: ToolFile, index: Int, total: 
     var dragging by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     SectionCard {
-        Row(Modifier.fillMaxWidth().onSizeChanged { size = it.height }.padding(horizontal = 11.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Default.DragHandle, "Mantén pulsado para reordenar",
-                Modifier.size(40.dp).pointerInput(file.source.uri) {
-                    var delta = 0f
-                    var at = 0
-                    detectDragGesturesAfterLongPress(onDragStart = {
-                        dragging = true
-                        at = currentIndex
-                        delta = 0f
-                    }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { change, drag ->
-                        change.consume()
-                        delta += drag.y
-                        val threshold = size * .75f
-                        if (abs(delta) > threshold) {
-                            val direction = if (delta > 0) 1 else -1
-                            val to = (at + direction).coerceIn(0, currentTotal - 1)
-                            if (to != at) model.moveToolFile(at, to)
-                            at = to
+        Row(
+            modifier = Modifier.fillMaxWidth().onSizeChanged { size = it.height }.padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(LectorSpacing.minTouchTarget)
+                    .pointerInput(file.source.uri) {
+                        var delta = 0f
+                        var at = 0
+                        detectDragGesturesAfterLongPress(onDragStart = {
+                            dragging = true
+                            at = currentIndex
                             delta = 0f
+                        }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { change, drag ->
+                            change.consume()
+                            delta += drag.y
+                            val threshold = size * .75f
+                            if (abs(delta) > threshold) {
+                                val direction = if (delta > 0) 1 else -1
+                                val to = (at + direction).coerceIn(0, currentTotal - 1)
+                                if (to != at) model.moveToolFile(at, to)
+                                at = to
+                                delta = 0f
+                            }
                         }
-                    }
-                }, tint = if (dragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            Thumbnail(file.source.file.path, Modifier.width(41.dp).height(54.dp)) { model.repository.toolThumb(file, 0) }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DragHandle,
+                    contentDescription = stringResource(R.string.tool_drag_handle_cd),
+                    tint = if (dragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Thumbnail(file.source.file.path, Modifier.width(40.dp).height(56.dp)) { model.repository.toolThumb(file, 0) }
             Column(Modifier.weight(1f)) {
-                Text(file.source.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                Text("${file.sizes.size} páginas", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(file.source.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmallEmphasized)
+                Text(
+                    text = stringResource(R.string.common_page_count_other, file.sizes.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Opciones de orden") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.tool_order_options_cd)) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Mover arriba") }, enabled = index > 0,
-                        onClick = { menu = false; model.moveToolFile(index, index - 1) })
-                    DropdownMenuItem(text = { Text("Mover abajo") }, enabled = index < total - 1,
-                        onClick = { menu = false; model.moveToolFile(index, index + 1) })
-                    DropdownMenuItem(text = { Text("Quitar") }, onClick = { menu = false; model.removeToolFile(index) })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tool_move_up)) },
+                        enabled = index > 0,
+                        onClick = { menu = false; model.moveToolFile(index, index - 1) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tool_move_down)) },
+                        enabled = index < total - 1,
+                        onClick = { menu = false; model.moveToolFile(index, index + 1) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tool_remove)) },
+                        onClick = { menu = false; model.removeToolFile(index) }
+                    )
                 }
             }
         }

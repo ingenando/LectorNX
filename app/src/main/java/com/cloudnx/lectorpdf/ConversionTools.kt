@@ -22,60 +22,85 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 
 @Composable
 internal fun ColumnScope.PdfToImages(model: LectorViewModel, state: ToolState, open: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     var format by rememberSaveable { mutableStateOf(ImageFormat.PNG) }
     val input = state.files.singleOrNull()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.convertToImages(format)
-        else model.notice("Concede permiso para guardar las imágenes.")
+        else model.notice(resources.getString(R.string.tool_pdf_to_img_permission))
     }
-    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = open) { Text(if (input == null) "Elegir PDF" else "Cambiar PDF") }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+    ) {
+        FilledTonalButton(onClick = open) {
+            Text(stringResource(if (input == null) R.string.tool_choose_pdf else R.string.tool_change_pdf))
+        }
         if (input != null) Text(input.source.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (input == null) {
-        Text("Elige el PDF que quieres convertir.", Modifier.padding(horizontal = 16.dp))
+        Text(stringResource(R.string.tool_pdf_to_img_empty), Modifier.padding(horizontal = LectorSpacing.lg))
         return
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.lg),
+        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         for (option in ImageFormat.entries) {
             FilterChip(format == option, { format = option }, label = { Text(option.name) })
         }
         Spacer(Modifier.weight(1f))
         TextButton(onClick = {
             model.selectPages(if (state.selected.size == input.sizes.size) emptySet() else input.sizes.indices.toSet())
-        }) { Text(if (state.selected.size == input.sizes.size) "Quitar todas" else "Marcar todas") }
+        }) {
+            Text(
+                stringResource(
+                    if (state.selected.size == input.sizes.size) R.string.tool_pdf_to_img_uncheck_all
+                    else R.string.tool_pdf_to_img_check_all
+                )
+            )
+        }
     }
-    LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+    LazyColumn(Modifier.weight(1f).padding(horizontal = LectorSpacing.lg)) {
         items(input.sizes.size, key = { it }) { index ->
             val checked = index in state.selected
-            Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).toggleable(checked, role = Role.Checkbox) {
-                model.selectPages(if (it) state.selected + index else state.selected - index)
-            }, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = LectorSpacing.minTouchTarget)
+                    .toggleable(checked, role = Role.Checkbox) {
+                        model.selectPages(if (it) state.selected + index else state.selected - index)
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Checkbox(checked, onCheckedChange = null)
-                Text("Página ${index + 1}", Modifier.padding(start = 12.dp))
+                Text(stringResource(R.string.common_page_number, index + 1), Modifier.padding(start = LectorSpacing.md))
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
+    Row(Modifier.fillMaxWidth().padding(LectorSpacing.lg), horizontalArrangement = Arrangement.End) {
         OutlinedButton(enabled = state.selected.isNotEmpty(), onClick = {
             if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             } else model.convertToImages(format)
-        }) { Text("Guardar") }
-        Spacer(Modifier.width(8.dp))
+        }) { Text(stringResource(R.string.common_save)) }
+        Spacer(Modifier.width(LectorSpacing.sm))
         Button(enabled = state.selected.isNotEmpty(), onClick = {
             model.convertToImages(format) { launchShare(context, model, it) }
-        }) { Text("Compartir") }
+        }) { Text(stringResource(R.string.common_share)) }
     }
 }
 
@@ -86,7 +111,7 @@ internal fun ColumnScope.ImagesToPdf(model: LectorViewModel, state: ToolState, s
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) model.imageInputs(getUris(data), data.flags)
     }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(LectorSpacing.lg), verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)) {
         FilledTonalButton(onClick = {
             picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type = "image/*"
@@ -95,33 +120,41 @@ internal fun ColumnScope.ImagesToPdf(model: LectorViewModel, state: ToolState, s
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             })
         }) {
-            Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (state.images.isEmpty()) "Elegir imágenes" else "Añadir imágenes")
+            Icon(Icons.Default.FolderOpen, null, Modifier.size(LectorSpacing.iconSizeSm))
+            Spacer(Modifier.width(LectorSpacing.sm))
+            Text(stringResource(if (state.images.isEmpty()) R.string.tool_img_to_pdf_choose else R.string.tool_img_to_pdf_add))
         }
-        Text("Cada imagen se guarda en una página del PDF.")
+        Text(stringResource(R.string.tool_img_to_pdf_hint))
     }
-    LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(
+        modifier = Modifier.weight(1f).padding(horizontal = LectorSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+    ) {
         itemsIndexed(state.images, key = { _, image -> image.uri }) { index, image ->
             SectionCard {
-                ListItem(headlineContent = { Text(image.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text("Página ${index + 1}") },
+                ListItem(
+                    headlineContent = { Text(image.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(stringResource(R.string.common_page_number, index + 1)) },
                     leadingContent = { IconBadge(Icons.Default.Image) },
                     trailingContent = {
-                        IconButton(onClick = { model.removeToolImage(index) }) { Icon(Icons.Default.Close, "Quitar imagen") }
-                    }, colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+                        IconButton(onClick = { model.removeToolImage(index) }) {
+                            Icon(Icons.Default.Close, stringResource(R.string.tool_img_to_pdf_remove_cd))
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                )
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
-        OutlinedButton(onClick = save, enabled = state.images.isNotEmpty()) { Text("Guardar") }
-        Spacer(Modifier.width(8.dp))
+    Row(Modifier.fillMaxWidth().padding(LectorSpacing.lg), horizontalArrangement = Arrangement.End) {
+        OutlinedButton(onClick = save, enabled = state.images.isNotEmpty()) { Text(stringResource(R.string.common_save)) }
+        Spacer(Modifier.width(LectorSpacing.sm))
         Button(enabled = state.images.isNotEmpty(), onClick = {
             model.shareConvertedPdf { launchShare(context, model, it) }
         }) {
-            Icon(Icons.Default.PictureAsPdf, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Compartir PDF")
+            Icon(Icons.Default.PictureAsPdf, null, Modifier.size(LectorSpacing.iconSizeSm))
+            Spacer(Modifier.width(LectorSpacing.sm))
+            Text(stringResource(R.string.tool_img_to_pdf_share))
         }
     }
 }

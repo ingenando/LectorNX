@@ -88,19 +88,31 @@ abstract class LibraryDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
 }
 
-enum class Appearance(val label: String) {
-    DARK("Gris oscuro"), AMOLED("Negro AMOLED"), SEPIA("Sepia"), LIGHT("Claro"), SYSTEM("Sistema")
+enum class Appearance(@get:androidx.annotation.StringRes val labelRes: Int) {
+    DARK(R.string.appearance_dark),
+    AMOLED(R.string.appearance_amoled),
+    SEPIA(R.string.appearance_sepia),
+    LIGHT(R.string.appearance_light),
+    SYSTEM(R.string.appearance_system)
 }
-enum class Reading(val label: String) { DAY("Día"), SEPIA("Sepia"), NIGHT("Noche") }
-enum class Accent(val label: String) {
-    BLUE("Azul"), GREEN("Verde"), PURPLE("Morado"), ORANGE("Naranja"), DYNAMIC("Material You")
+enum class Reading(@get:androidx.annotation.StringRes val labelRes: Int) {
+    DAY(R.string.reading_day),
+    SEPIA(R.string.reading_sepia),
+    NIGHT(R.string.reading_night)
 }
-enum class MarkColor(val label: String, val argb: Int) {
-    YELLOW("Amarillo", 0xFFFFD648.toInt()),
-    GREEN("Verde", 0xFF62CE80.toInt()),
-    BLUE("Azul", 0xFF52A5FF.toInt()),
-    PINK("Rosa", 0xFFEF80AF.toInt()),
-    ORANGE("Naranja", 0xFFFF974B.toInt());
+enum class Accent(@get:androidx.annotation.StringRes val labelRes: Int) {
+    BLUE(R.string.accent_blue),
+    GREEN(R.string.accent_green),
+    PURPLE(R.string.accent_purple),
+    ORANGE(R.string.accent_orange),
+    DYNAMIC(R.string.accent_dynamic)
+}
+enum class MarkColor(@get:androidx.annotation.StringRes val labelRes: Int, val argb: Int) {
+    YELLOW(R.string.mark_color_yellow, 0xFFFFD648.toInt()),
+    GREEN(R.string.mark_color_green, 0xFF62CE80.toInt()),
+    BLUE(R.string.mark_color_blue, 0xFF52A5FF.toInt()),
+    PINK(R.string.mark_color_pink, 0xFFEF80AF.toInt()),
+    ORANGE(R.string.mark_color_orange, 0xFFFF974B.toInt());
 }
 
 data class Preferences(
