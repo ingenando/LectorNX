@@ -161,7 +161,14 @@ private fun FormControl(field: FormField, values: List<String>, change: (List<St
                                 Icon(Icons.Default.ArrowDropDown, null)
                             }
                         }
-                        DropdownMenu(open, { open = false }) {
+                        DropdownMenu(
+                            expanded = open,
+                            onDismissRequest = { open = false },
+                            shape = MaterialTheme.shapes.large,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 3.dp,
+                            shadowElevation = 6.dp
+                        ) {
                             for (item in field.options) {
                                 DropdownMenuItem(
                                     text = { Text(item.label) },

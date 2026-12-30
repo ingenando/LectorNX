@@ -576,4 +576,17 @@
 
     <!-- Fase 4: Herramientas directas desde biblioteca -->
     <string name="library_tools_heading">Herramientas con este PDF</string>
+
+    <!-- Pulido visual: grupos en tarjetas de Ajustes -->
+    <string name="settings_group_preferences">Preferencias</string>
+    <string name="settings_group_system">Dispositivo y app</string>
+    <string name="settings_group_view">Vista y páginas</string>
+    <string name="settings_group_screen">Pantalla</string>
+    <string name="settings_group_colors">Colores predeterminados</string>
+    <string name="settings_group_saving">Guardado</string>
+    <string name="settings_group_export">Exportación</string>
+    <string name="settings_group_maintenance">Mantenimiento</string>
+    <string name="settings_hub_privacy_note">100 % local · Tus documentos y firmas no salen de tu dispositivo.</string>
+    <string name="settings_autosave_on_short">Guardado automático</string>
+    <string name="settings_autosave_off_short">Guardado manual</string>
 </resources>
