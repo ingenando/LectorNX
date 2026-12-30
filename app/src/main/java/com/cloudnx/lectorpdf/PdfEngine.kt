@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.PointF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.text.Layout
@@ -252,24 +251,26 @@ object PdfEngine {
         }
     }
 
-    internal fun displayed(page: PDPage, x: Float, y: Float): PointF {
+    internal data class PdfPoint(val x: Float, val y: Float)
+
+    internal fun displayed(page: PDPage, x: Float, y: Float): PdfPoint {
         val crop = page.cropBox
         return when (rotation(page)) {
-            90 -> PointF(y / crop.height, x / crop.width)
-            180 -> PointF(1f - x / crop.width, y / crop.height)
-            270 -> PointF(1f - y / crop.height, 1f - x / crop.width)
-            else -> PointF(x / crop.width, 1f - y / crop.height)
+            90 -> PdfPoint(y / crop.height, x / crop.width)
+            180 -> PdfPoint(1f - x / crop.width, y / crop.height)
+            270 -> PdfPoint(1f - y / crop.height, 1f - x / crop.width)
+            else -> PdfPoint(x / crop.width, 1f - y / crop.height)
         }
     }
-    internal fun pdfPoint(page: PDPage, x: Float, y: Float): PointF {
+    internal fun pdfPoint(page: PDPage, x: Float, y: Float): PdfPoint {
         val crop = page.cropBox
         val local = when (rotation(page)) {
-            90 -> PointF(y * crop.width, x * crop.height)
-            180 -> PointF((1f - x) * crop.width, y * crop.height)
-            270 -> PointF((1f - y) * crop.width, (1f - x) * crop.height)
-            else -> PointF(x * crop.width, (1f - y) * crop.height)
+            90 -> PdfPoint(y * crop.width, x * crop.height)
+            180 -> PdfPoint((1f - x) * crop.width, y * crop.height)
+            270 -> PdfPoint((1f - y) * crop.width, (1f - x) * crop.height)
+            else -> PdfPoint(x * crop.width, (1f - y) * crop.height)
         }
-        return PointF(local.x + crop.lowerLeftX, local.y + crop.lowerLeftY)
+        return PdfPoint(local.x + crop.lowerLeftX, local.y + crop.lowerLeftY)
     }
     private fun glyphBox(page: PDPage, text: TextPosition): Box {
         val matrix = text.textMatrix
@@ -296,7 +297,10 @@ object PdfEngine {
         )
         return Box(corners.minOf { it.x }, corners.minOf { it.y }, corners.maxOf { it.x }, corners.maxOf { it.y })
     }
-    private class PositionStripper(private val consume: ((Int, PageText) -> Unit)? = null) : PDFTextStripper() {
+    private class PositionStripper(
+        private val beforePage: (() -> Unit)? = null,
+        private val consume: ((Int, PageText) -> Unit)? = null
+    ) : PDFTextStripper() {
         val results = linkedMapOf<Int, PageText>()
         private val content = StringBuilder()
         private val glyphs = arrayListOf<Glyph>()
@@ -304,6 +308,7 @@ object PdfEngine {
         private var line = 0
         init { sortByPosition = true }
         override fun startPage(page: PDPage) {
+            beforePage?.invoke()
             this.page = page
             content.clear()
             glyphs.clear()
@@ -334,26 +339,38 @@ object PdfEngine {
         stripper.getText(pdf)
         return stripper.results[index] ?: PageText("", emptyList())
     }
-    suspend fun search(file: File, needle: String): List<Selection> = open(file).use { pdf ->
-        val query = needle.trim()
-        if (query.isEmpty()) return@use emptyList()
-        val pattern = Regex(query.split(Regex("\\s+")).joinToString("\\s+", transform = Regex::escape), RegexOption.IGNORE_CASE)
+    suspend fun search(
+        file: File,
+        needle: String,
+        onPageHits: (List<Selection>) -> Unit = {}
+    ): List<Selection> = open(file).use { pdf ->
+        search(pdf, needle, onPageHits)
+    }
+
+    internal suspend fun search(
+        pdf: PDDocument,
+        needle: String,
+        onPageHits: (List<Selection>) -> Unit = {}
+    ): List<Selection> {
+        val pattern = PdfSearch.compilePattern(needle) ?: return emptyList()
         val hits = mutableListOf<Selection>()
         val coroutine = currentCoroutineContext()
-        val stripper = PositionStripper { index, pageText ->
+        val stripper = PositionStripper(beforePage = { coroutine.ensureActive() }) { index, pageText ->
             coroutine.ensureActive()
-            for (match in pattern.findAll(pageText.text)) {
-                pageText.select(index, match.range.first, match.range.last + 1)?.let(hits::add)
+            val pageHits = PdfSearch.findMatches(index, pageText, pattern)
+            if (pageHits.isNotEmpty()) {
+                hits.addAll(pageHits)
+                onPageHits(pageHits)
             }
         }
         stripper.getText(pdf)
-        hits
+        return hits
     }
 
     suspend fun selectAll(file: File): List<Selection> = open(file).use { pdf ->
         val coroutine = currentCoroutineContext()
         val result = mutableListOf<Selection>()
-        val stripper = PositionStripper { index, pageText ->
+        val stripper = PositionStripper(beforePage = { coroutine.ensureActive() }) { index, pageText ->
             coroutine.ensureActive()
             pageText.select(index, 0, pageText.text.length)?.let(result::add)
         }

@@ -8,8 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -22,7 +24,8 @@ data class ReaderData(
     val session: ReaderSession,
     val annotations: List<Annotation> = emptyList(),
     val bookmarks: Set<Int> = emptySet(),
-    val form: Map<String, List<String>> = emptyMap()
+    val form: Map<String, List<String>> = emptyMap(),
+    val hasUnsavedAnnotations: Boolean = false
 )
 data class Progress(val uri: String, val page: Int, val scroll: Float, val zoom: Float, val horizontal: Float)
 data class ToolState(
@@ -41,7 +44,19 @@ private class AnnotationHistory {
     val redo = ArrayDeque<AnnotationEdit>()
 }
 data class PdfPasswordRequest(val uri: Uri, val flags: Int, val rejected: Boolean)
-data class SearchState(val query: String = "", val results: List<Selection> = emptyList(), val running: Boolean = false)
+data class SearchState(
+    val query: String = "",
+    val results: List<Selection> = emptyList(),
+    val running: Boolean = false,
+    val token: Long = 0L,
+    val cancelled: Boolean = false
+)
+
+private sealed interface DraftWriteOp {
+    data class Save(val uri: String, val overlay: AnnotationDraftOverlay) : DraftWriteOp
+    data class Clear(val uri: String, val ack: kotlinx.coroutines.CompletableDeferred<Unit>) : DraftWriteOp
+    data class Flush(val ack: kotlinx.coroutines.CompletableDeferred<Unit>) : DraftWriteOp
+}
 
 class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val repository = PdfRepository(app)
@@ -58,15 +73,21 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val annotationHistory = MutableStateFlow(AnnotationHistoryState())
     private val histories = mutableMapOf<String, AnnotationHistory>()
     private val pendingNotes = mutableMapOf<String, MutableMap<String, Annotation?>>()
+    private val committedAnnotations = mutableMapOf<String, Map<String, Annotation>>()
+    private val draftOverlays = mutableMapOf<String, AnnotationDraftOverlay>()
+    private val draftSaveQueue = Channel<DraftWriteOp>(Channel.UNLIMITED)
     private val noticeQueue = Channel<Notice>(Channel.UNLIMITED)
     val notices = noticeQueue.receiveAsFlow()
     private var readerObserver: Job? = null
     private var searchJob: Job? = null
+    private var searchToken = 0L
     private val pageText = LruCache<Int, PageText>(12)
     private val progressQueue = Channel<Progress>(Channel.UNLIMITED)
     private val returnedTo = ArrayDeque<Screen>()
-    private val drafts = mutableMapOf<String, LinkedHashMap<String, Annotation>>()
     private val lastPosition = mutableMapOf<String, Progress>()
+    private val formDraftSaver = FormDraftSaver(viewModelScope, debounceMs = 400L) { uri, formData ->
+        repository.saveFormDraft(uri, formData)
+    }
 
     init {
         viewModelScope.launch {
@@ -74,6 +95,30 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
                 repository.dao.progress(progress.uri, progress.page, progress.scroll, progress.zoom, progress.horizontal)
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            for (op in draftSaveQueue) {
+                when (op) {
+                    is DraftWriteOp.Save -> repository.annotationDrafts.save(op.uri, op.overlay)
+                    is DraftWriteOp.Clear -> {
+                        repository.annotationDrafts.clear(op.uri)
+                        op.ack.complete(Unit)
+                    }
+                    is DraftWriteOp.Flush -> op.ack.complete(Unit)
+                }
+            }
+        }
+    }
+
+    private suspend fun clearDraftStore(uri: String) {
+        val ack = kotlinx.coroutines.CompletableDeferred<Unit>()
+        draftSaveQueue.send(DraftWriteOp.Clear(uri, ack))
+        ack.await()
+    }
+
+    private suspend fun flushDraftStore() {
+        val ack = kotlinx.coroutines.CompletableDeferred<Unit>()
+        draftSaveQueue.send(DraftWriteOp.Flush(ack))
+        ack.await()
     }
 
     fun notice(text: String, image: Uri? = null) { noticeQueue.trySend(Notice(text, image)) }
@@ -102,16 +147,25 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         if (destination == Screen.SETTINGS) refreshCache()
     }
 
+    private fun closeReaderState() {
+        searchJob?.cancel()
+        searchJob = null
+        readerObserver?.cancel()
+        readerObserver = null
+        pageText.evictAll()
+        reader.value?.session?.source?.let(repository::release)
+        reader.value = null
+        annotationHistory.value = AnnotationHistoryState()
+        search.value = SearchState(token = ++searchToken)
+        screen.value = returnedTo.removeLastOrNull() ?: Screen.LIBRARY
+    }
+
     fun back() {
         if (busy.value != null) return
         if (screen.value == Screen.READER) {
-            searchJob?.cancel()
-            readerObserver?.cancel()
-            pageText.evictAll()
-            reader.value?.session?.source?.let(repository::release)
-            reader.value = null
-            annotationHistory.value = AnnotationHistoryState()
-            search.value = SearchState()
+            flushFormDraft()
+            closeReaderState()
+            return
         }
         if (screen.value == Screen.TOOLS) {
             if (tool.value.mode != null) {
@@ -123,6 +177,39 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         screen.value = returnedTo.removeLastOrNull() ?: Screen.LIBRARY
     }
 
+    fun commitAnnotationDraftsAndBack() {
+        val current = reader.value ?: return
+        val id = current.session.document.uri
+        val overlay = draftOverlays[id]
+        if (overlay == null || overlay.isEmpty) {
+            back()
+            return
+        }
+        action("Guardando anotaciones…") {
+            formDraftSaver.flush(id)
+            val (removed, changed) = overlay.toCommitBatch()
+            repository.dao.applyAnnotations(removed, changed)
+            draftOverlays.remove(id)
+            pendingNotes.remove(id)
+            clearDraftStore(id)
+            histories.remove(id)
+            closeReaderState()
+        }
+    }
+
+    fun discardAnnotationDraftsAndBack() {
+        val current = reader.value ?: return
+        val id = current.session.document.uri
+        action("Descartando borrador…") {
+            formDraftSaver.flush(id)
+            draftOverlays.remove(id)
+            pendingNotes.remove(id)
+            clearDraftStore(id)
+            histories.remove(id)
+            closeReaderState()
+        }
+    }
+
     fun open(uri: Uri, flags: Int = 0) = openDocument(uri, flags, "")
     fun dismissPassword() { passwordRequest.value = null }
     fun submitPassword(password: String) {
@@ -132,6 +219,8 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun openDocument(uri: Uri, flags: Int, password: String) = action("Abriendo PDF…") {
         passwordRequest.value = null
+        reader.value?.session?.document?.uri?.let { formDraftSaver.flush(it) }
+        formDraftSaver.flush(uri.toString())
         val session = try { repository.open(uri, flags, password) }
         catch (_: InvalidPasswordException) {
             passwordRequest.value = PdfPasswordRequest(uri, flags, rejected = password.isNotEmpty())
@@ -147,20 +236,42 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         searchJob?.cancel()
         pageText.evictAll()
         previous?.session?.source?.let(repository::release)
-        val initial = ReaderData(restored, form = repository.readForm(restored.document),
-            annotations = draftAnnotations(restored.document.uri))
+        val id = restored.document.uri
+        val savedNotes = repository.dao.annotations(id).first()
+        val savedById = savedNotes.associateBy(Annotation::id)
+        committedAnnotations[id] = savedById
+        flushDraftStore()
+        val diskOverlay = withContext(Dispatchers.IO) { repository.annotationDrafts.load(id) }
+        val normalizedOverlay = diskOverlay.normalizedAgainst(savedById)
+        if (normalizedOverlay.isEmpty) draftOverlays.remove(id) else draftOverlays[id] = normalizedOverlay
+        if (normalizedOverlay != diskOverlay) {
+            withContext(Dispatchers.IO) { repository.annotationDrafts.save(id, normalizedOverlay) }
+        }
+        val initial = ReaderData(
+            session = restored,
+            annotations = visibleAnnotations(id, savedNotes),
+            form = repository.readForm(restored.document),
+            hasUnsavedAnnotations = !normalizedOverlay.isEmpty
+        )
         reader.value = initial
-        reportHistory(restored.document.uri)
-        search.value = SearchState()
+        reportHistory(id)
+        search.value = SearchState(token = ++searchToken)
         navigate(Screen.READER)
         readerObserver = viewModelScope.launch {
-            val id = restored.document.uri
             combine(repository.dao.annotations(id), repository.dao.bookmarks(id)) { notes, marks -> notes to marks }
                 .collect { (notes, bookmarks) ->
+                    val nextSavedById = notes.associateBy(Annotation::id)
+                    committedAnnotations[id] = nextSavedById
+                    val currentOverlay = draftOverlays[id]?.normalizedAgainst(nextSavedById)
+                    if (currentOverlay == null || currentOverlay.isEmpty) draftOverlays.remove(id)
+                    else draftOverlays[id] = currentOverlay
                     reader.update { current ->
                         if (current?.session?.document?.uri == id) {
-                            current.copy(annotations = visibleAnnotations(id, notes),
-                                bookmarks = bookmarks.map(Bookmark::page).toSet())
+                            current.copy(
+                                annotations = visibleAnnotations(id, notes),
+                                bookmarks = bookmarks.map(Bookmark::page).toSet(),
+                                hasUnsavedAnnotations = draftOverlays[id]?.isEmpty == false
+                            )
                         } else current
                     }
                 }
@@ -214,22 +325,50 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     fun search(query: String) {
         val current = reader.value ?: return
         searchJob?.cancel()
-        search.value = SearchState(query, running = query.isNotBlank())
+        val token = ++searchToken
+        search.value = SearchState(query = query, running = query.isNotBlank(), token = token)
         if (query.isBlank()) return
         searchJob = viewModelScope.launch {
             delay(250)
+            val accumulated = ArrayList<Selection>()
             try {
-                val results = withContext(Dispatchers.IO) { PdfEngine.search(current.session.source.file, query) }
-                search.value = SearchState(query, results)
+                withContext(Dispatchers.IO) {
+                    PdfEngine.search(current.session.source.file, query) { pageHits ->
+                        accumulated.addAll(pageHits)
+                        if (search.value.token == token) {
+                            search.value = SearchState(
+                                query = query,
+                                results = accumulated.toList(),
+                                running = true,
+                                token = token
+                            )
+                        }
+                    }
+                }
+                if (search.value.token == token) {
+                    search.value = SearchState(
+                        query = query,
+                        results = accumulated.toList(),
+                        running = false,
+                        token = token
+                    )
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
-                search.value = SearchState(query)
+                if (search.value.token == token) search.value = SearchState(query = query, token = token)
                 notice(pdfError(error))
             }
         }
     }
 
-    private fun draftAnnotations(id: String) = drafts[id]?.values?.toList().orEmpty()
+    fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        search.update { current ->
+            if (current.running) current.copy(running = false, cancelled = true) else current
+        }
+    }
+
     fun annotate(page: Int, kind: String, boxes: List<Box>, color: Int, note: String = "", size: Float = 14f) {
         val session = reader.value?.session ?: return
         if (!session.info.rights.annotate) { notice("El PDF restringe las anotaciones."); return }
@@ -313,22 +452,47 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (pending.isEmpty()) pendingNotes.remove(id)
         }
-        for (draft in draftAnnotations(id)) stored[draft.id] = draft
-        return stored.values.sortedBy(Annotation::page)
+        val overlay = draftOverlays[id] ?: return stored.values.sortedBy(Annotation::page)
+        return overlay.applyTo(stored.values.toList())
     }
 
     private fun applyEdit(id: String, before: List<Annotation>, after: List<Annotation>) {
         val keys = (before + after).map(Annotation::id).toSet()
+        if (keys.isEmpty()) return
+        val autoSave = preferences.value.autoSave
+        if (!autoSave) {
+            val savedById = committedAnnotations[id].orEmpty()
+            val nextOverlay = (draftOverlays[id] ?: AnnotationDraftOverlay()).recordEdit(savedById, before, after)
+            if (nextOverlay.isEmpty) draftOverlays.remove(id) else draftOverlays[id] = nextOverlay
+            draftSaveQueue.trySend(DraftWriteOp.Save(id, nextOverlay))
+            val savedList = savedById.values.toList()
+            reader.update { value ->
+                if (value?.session?.document?.uri == id) {
+                    value.copy(
+                        annotations = visibleAnnotations(id, savedList),
+                        hasUnsavedAnnotations = !nextOverlay.isEmpty
+                    )
+                } else value
+            }
+            return
+        }
+
         val current = reader.value ?: return
-        val changed = after.filter(Annotation::auto)
+        val changed = after.map { it.copy(auto = true) }
         val changedIds = changed.map(Annotation::id).toSet()
-        val removed = current.annotations.filter { it.auto && it.id in keys && it.id !in changedIds }.map(Annotation::id)
-        val local = drafts.getOrPut(id, ::linkedMapOf)
-        for (key in keys) local.remove(key)
-        for (value in after.filterNot(Annotation::auto)) local[value.id] = value
-        if (local.isEmpty()) drafts.remove(id)
+        val removed = keys.filter { it !in changedIds && (committedAnnotations[id]?.containsKey(it) == true || current.annotations.any { note -> note.id == it }) }
+        val remainingOverlay = draftOverlays[id]?.withoutKeys(keys)
+        if (remainingOverlay != null) {
+            if (remainingOverlay.isEmpty) draftOverlays.remove(id) else draftOverlays[id] = remainingOverlay
+            draftSaveQueue.trySend(DraftWriteOp.Save(id, remainingOverlay))
+        }
         reader.update { value ->
-            value?.copy(annotations = (value.annotations.filterNot { it.id in keys } + after).sortedBy(Annotation::page))
+            if (value?.session?.document?.uri == id) {
+                value.copy(
+                    annotations = (value.annotations.filterNot { it.id in keys } + changed).sortedBy(Annotation::page),
+                    hasUnsavedAnnotations = draftOverlays[id]?.isEmpty == false
+                )
+            } else value
         }
         if (removed.isEmpty() && changed.isEmpty()) return
         val pending = pendingNotes.getOrPut(id, ::linkedMapOf)
@@ -341,8 +505,12 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
                 pendingNotes[id]?.keys?.removeAll(keys)
                 val saved = repository.dao.annotations(id).first()
                 reader.update { value ->
-                    if (value?.session?.document?.uri == id) value.copy(annotations = visibleAnnotations(id, saved))
-                    else value
+                    if (value?.session?.document?.uri == id) {
+                        value.copy(
+                            annotations = visibleAnnotations(id, saved),
+                            hasUnsavedAnnotations = draftOverlays[id]?.isEmpty == false
+                        )
+                    } else value
                 }
                 notice(pdfError(failure))
             }
@@ -350,20 +518,43 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun changeField(name: String, values: List<String>) {
+        var updated: Pair<String, Map<String, List<String>>>? = null
         reader.update { current ->
-            if (current?.session?.info?.rights?.fill == true) current.copy(form = current.form + (name to values)) else current
+            if (current?.session?.info?.rights?.fill == true) {
+                val nextForm = current.form + (name to values)
+                updated = current.session.document.uri to nextForm
+                current.copy(form = nextForm)
+            } else current
         }
+        updated?.let { (uri, form) -> formDraftSaver.schedule(uri, form) }
+    }
+
+    fun flushFormDraft() {
+        formDraftSaver.flushAsync(reader.value?.session?.document?.uri)
     }
 
     fun export(destination: Uri, name: String, flatten: Boolean, form: Boolean) {
         val current = reader.value ?: return
         action(if (form) "Guardando formulario…" else "Guardando anotaciones…") {
-            repository.export(current.session, destination, name, current.annotations, current.form, flatten)
             val id = current.session.document.uri
-            val unsaved = draftAnnotations(id)
-            for (note in unsaved) repository.dao.annotate(note.copy(auto = true))
-            drafts.remove(id)
-            reader.update { value -> value?.copy(annotations = value.annotations.map { it.copy(auto = true) }) }
+            formDraftSaver.cancelPending(id)
+            repository.export(current.session, destination, name, current.annotations, current.form, flatten)
+            if (!form) {
+                val overlay = draftOverlays.remove(id)
+                if (overlay != null && !overlay.isEmpty) {
+                    val (removed, changed) = overlay.toCommitBatch()
+                    repository.dao.applyAnnotations(removed, changed)
+                    clearDraftStore(id)
+                }
+                reader.update { value ->
+                    if (value?.session?.document?.uri == id) {
+                        value.copy(
+                            annotations = value.annotations.map { it.copy(auto = true) },
+                            hasUnsavedAnnotations = false
+                        )
+                    } else value
+                }
+            }
             notice(if (form) "Formulario guardado." else "Copia con anotaciones guardada.")
         }
     }
@@ -540,6 +731,9 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        if (formDraftSaver.hasPending()) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { formDraftSaver.flush() }
+        }
         reader.value?.session?.source?.let(repository::release)
         tool.value.files.forEach { repository.release(it.source) }
         tool.value.images.forEach(repository::release)

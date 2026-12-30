@@ -121,6 +121,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     var target by remember { mutableStateOf<PageJump?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var hit by rememberSaveable { mutableIntStateOf(0) }
+    var jumpedSearchToken by rememberSaveable { mutableLongStateOf(-1L) }
+    var confirmLeave by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<ReaderAction?>(null) }
     var colorPicker by rememberSaveable { mutableStateOf<ReaderAction?>(null) }
     var markupColor by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -182,8 +184,13 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         go(current.page, (current.bounds.top - .08f).coerceAtLeast(0f))
     }
     fun leave() {
-        model.progress(latestProgress)
-        model.back()
+        if (data.hasUnsavedAnnotations) {
+            confirmLeave = true
+        } else {
+            model.progress(latestProgress)
+            model.flushFormDraft()
+            model.back()
+        }
     }
     fun export(request: ExportRequest) {
         exportForm = request.form
@@ -283,21 +290,33 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     }
     DisposableEffect(document.uri, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) model.progress(currentProgress)
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                model.progress(currentProgress)
+                model.flushFormDraft()
+            }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
             model.progress(currentProgress)
+            model.flushFormDraft()
         }
     }
-    LaunchedEffect(search.results) {
-        hit = 0
-        val first = search.results.firstOrNull()
-        if (searching && first != null) go(first.page, (first.bounds.top - .08f).coerceAtLeast(0f))
+    LaunchedEffect(search.token, search.results) {
+        if (search.results.isEmpty()) {
+            hit = 0
+        } else if (searching && jumpedSearchToken != search.token) {
+            jumpedSearchToken = search.token
+            hit = 0
+            val first = search.results.first()
+            go(first.page, (first.bounds.top - .08f).coerceAtLeast(0f))
+        } else if (hit > search.results.lastIndex) {
+            hit = search.results.lastIndex
+        }
     }
     BackHandler(busy == null) {
         when {
+            confirmLeave -> confirmLeave = false
             panel != null -> panel = null
             entry != null -> entry = null
             colorPicker != null -> colorPicker = null
@@ -453,13 +472,26 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), RoundedCornerShape(24.dp)).padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(search.query, model::search, Modifier.weight(1f), singleLine = true,
                         placeholder = { Text("Buscar en este PDF") }, shape = MaterialTheme.shapes.medium)
-                    if (search.running) CircularProgressIndicator(Modifier.padding(horizontal = 8.dp).size(20.dp), strokeWidth = 2.dp)
-                    else Text(if (search.results.isEmpty()) "0" else "${hit + 1} de ${search.results.size}",
-                        Modifier.padding(start = 6.dp).semantics {
-                            liveRegion = LiveRegionMode.Polite
-                            stateDescription = if (search.results.isEmpty()) "Sin coincidencias"
-                            else "Coincidencia ${hit + 1} de ${search.results.size}"
-                        }, style = MaterialTheme.typography.labelSmall)
+                    if (search.running) {
+                        CircularProgressIndicator(Modifier.padding(start = 8.dp, end = 4.dp).size(18.dp), strokeWidth = 2.dp)
+                    }
+                    if (search.results.isNotEmpty() || !search.running) {
+                        val safeHit = if (search.results.isEmpty()) 0 else hit.coerceIn(0, search.results.lastIndex)
+                        Text(
+                            if (search.results.isEmpty()) "0" else "${safeHit + 1} de ${search.results.size}",
+                            Modifier.padding(start = 6.dp).semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                stateDescription = if (search.results.isEmpty()) "Sin coincidencias"
+                                else "Coincidencia ${safeHit + 1} de ${search.results.size}"
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (search.running) {
+                        IconButton(onClick = model::cancelSearch) {
+                            Icon(Icons.Default.StopCircle, "Cancelar búsqueda")
+                        }
+                    }
                     IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Coincidencia anterior") }
                     IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Coincidencia siguiente") }
                     IconButton(onClick = ::toggleSearch) { Icon(Icons.Default.Close, "Cerrar búsqueda") }
@@ -666,6 +698,31 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             current.existing?.let(model::removeAnnotation)
             entry = null
         })
+    }
+
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Anotaciones sin guardar") },
+            text = { Text("Tienes cambios en las anotaciones sin guardar. ¿Qué deseas hacer antes de salir?") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmLeave = false
+                    model.progress(latestProgress)
+                    model.commitAnnotationDraftsAndBack()
+                }) { Text("Guardar") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        confirmLeave = false
+                        model.progress(latestProgress)
+                        model.discardAnnotationDraftsAndBack()
+                    }) { Text("Descartar") }
+                    TextButton(onClick = { confirmLeave = false }) { Text("Cancelar") }
+                }
+            }
+        )
     }
 }
 

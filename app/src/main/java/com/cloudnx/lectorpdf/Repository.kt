@@ -22,7 +22,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -64,6 +63,7 @@ class PdfRepository(private val app: Application) {
     private val thumbnails = File(app.cacheDir, "miniaturas")
     private val transient = File(app.cacheDir, "temporales")
     private val shareFolder = File(app.cacheDir, "compartir")
+    internal val annotationDrafts = AnnotationDraftStore(File(app.filesDir, "borradores_anotaciones"))
     private val importLock = Mutex()
     private val imageLock = Mutex()
     private val thumbLock = Mutex()
@@ -213,13 +213,11 @@ class PdfRepository(private val app: Application) {
         thumbLock.withLock { thumbnails.listFiles().orEmpty().forEach(File::delete) }
     }
 
-    fun readForm(document: Document): Map<String, List<String>> = runCatching {
-        val json = JSONObject(document.formData)
-        json.keys().asSequence().associateWith { name ->
-            val values = json.getJSONArray(name)
-            List(values.length()) { values.getString(it) }
-        }
-    }.getOrDefault(emptyMap())
+    fun readForm(document: Document): Map<String, List<String>> = FormDraftCodec.decode(document.formData)
+
+    suspend fun saveFormDraft(uri: String, formData: String) = withContext(Dispatchers.IO) {
+        dao.saveForm(uri, formData)
+    }
 
     suspend fun export(
         session: ReaderSession, destination: Uri, name: String, annotations: List<Annotation>,
@@ -233,9 +231,11 @@ class PdfRepository(private val app: Application) {
         try {
             PdfEngine.edit(session.source.file, output, key(session.document.uri), annotations, fields, flatten)
             write(output, destination)
-            val json = JSONObject()
-            for ((field, values) in fields) json.put(field, JSONArray(values))
-            dao.saveCopy(session.document.uri, JSONObject().put("file", output.name).put("name", safeName(displayName(destination) ?: name)).toString(), json.toString())
+            dao.saveCopy(
+                session.document.uri,
+                JSONObject().put("file", output.name).put("name", safeName(displayName(destination) ?: name)).toString(),
+                FormDraftCodec.encode(fields)
+            )
         } catch (failure: Exception) {
             output.delete()
             throw failure

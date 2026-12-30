@@ -59,6 +59,7 @@ interface LibraryDao {
     @Query("UPDATE documents SET recent = 0 WHERE uri = :uri") suspend fun hide(uri: String)
     @Query("UPDATE documents SET favorite = 1 - favorite WHERE uri = :uri") suspend fun toggleFavorite(uri: String)
     @Query("UPDATE documents SET savedCopy = :copy, formData = :formData WHERE uri = :uri") suspend fun saveCopy(uri: String, copy: String, formData: String)
+    @Query("UPDATE documents SET formData = :formData WHERE uri = :uri") suspend fun saveForm(uri: String, formData: String)
     @Query("SELECT * FROM bookmarks WHERE uri = :uri ORDER BY page") fun bookmarks(uri: String): Flow<List<Bookmark>>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun bookmark(bookmark: Bookmark)
     @Query("DELETE FROM bookmarks WHERE uri = :uri AND page = :page") suspend fun unbookmark(uri: String, page: Int)
