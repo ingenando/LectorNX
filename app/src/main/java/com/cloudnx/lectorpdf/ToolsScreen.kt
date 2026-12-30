@@ -65,12 +65,75 @@ private fun ToolMode.detailRes(): Int = when (this) {
     ToolMode.IMAGE_TO_PDF -> R.string.tool_image_to_pdf_detail
 }
 
+private data class ToolGroup(val titleRes: Int, val modes: List<ToolMode>)
+
+private val toolGroups = listOf(
+    ToolGroup(
+        R.string.tools_group_organize,
+        listOf(ToolMode.MERGE, ToolMode.SPLIT, ToolMode.EXTRACT, ToolMode.DELETE, ToolMode.REORDER, ToolMode.ROTATE)
+    ),
+    ToolGroup(
+        R.string.tools_group_convert,
+        listOf(ToolMode.IMAGE_TO_PDF, ToolMode.PDF_TO_IMAGE, ToolMode.OCR)
+    ),
+    ToolGroup(
+        R.string.tools_group_optimize,
+        listOf(ToolMode.COMPRESS, ToolMode.PRINT)
+    )
+)
+
 @Composable
 fun ToolActions(open: (ToolMode) -> Unit) {
-    SectionCard {
-        ToolMode.entries.forEachIndexed { index, mode ->
-            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = LectorSpacing.lg), color = MaterialTheme.colorScheme.outlineVariant)
-            ActionRow(mode.icon(), stringResource(mode.labelRes), stringResource(mode.detailRes())) { open(mode) }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val columns = if (config.screenWidthDp >= 600) 3 else 2
+    Column(verticalArrangement = Arrangement.spacedBy(LectorSpacing.xl)) {
+        for (group in toolGroups) {
+            Column(verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)) {
+                SectionLabel(stringResource(group.titleRes))
+                val rows = group.modes.chunked(columns)
+                Column(verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)) {
+                    for (row in rows) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                        ) {
+                            for (mode in row) {
+                                ToolGridTile(mode = mode, modifier = Modifier.weight(1f)) { open(mode) }
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolGridTile(mode: ToolMode, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier.heightIn(min = 124.dp).clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+        ) {
+            IconBadge(mode.icon())
+            Text(
+                text = stringResource(mode.labelRes),
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = stringResource(mode.detailRes()),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -96,15 +159,17 @@ fun ToolsScreen(model: LectorViewModel) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopHeading(if (mode == null) stringResource(R.string.tools_title) else stringResource(mode.labelRes), model::back)
+        TopHeading(
+            title = if (mode == null) stringResource(R.string.tools_title) else stringResource(mode.labelRes),
+            back = if (mode == null) null else model::back
+        )
         if (mode == null) {
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(start = LectorSpacing.lg, end = LectorSpacing.lg, top = LectorSpacing.lg, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                    .padding(start = LectorSpacing.lg, end = LectorSpacing.lg, top = LectorSpacing.sm, bottom = LectorSpacing.xxl),
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.lg)
             ) {
-                SectionLabel(stringResource(R.string.tools_section_edit))
                 ToolActions(model::changeTool)
             }
         } else if (mode == ToolMode.PRINT) {
@@ -115,19 +180,38 @@ fun ToolsScreen(model: LectorViewModel) {
             SimplePdfTool(state, { open.launch(pdfPicker()) }, stringResource(R.string.tool_save_compressed)) { create.launch(mode.filename) }
         } else if (mode == ToolMode.SPLIT) {
             val count = state.files.singleOrNull()?.sizes?.size ?: 0
+            val length = if (count > 1) partLength.toIntOrNull()?.takeIf { it in 1 until count } else null
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
             ) {
+                SectionLabel(stringResource(R.string.tools_step_choose))
                 FilledTonalButton(onClick = { open.launch(pdfPicker()) }) {
+                    Icon(Icons.Default.FolderOpen, null, Modifier.size(LectorSpacing.iconSizeSm))
+                    Spacer(Modifier.width(LectorSpacing.sm))
                     Text(stringResource(if (count == 0) R.string.tool_choose_pdf else R.string.tool_change_pdf))
                 }
-                state.files.singleOrNull()?.let { Text(it.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                state.files.singleOrNull()?.let {
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                        ) {
+                            IconBadge(Icons.Default.PictureAsPdf)
+                            Column(Modifier.weight(1f)) {
+                                Text(it.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmallEmphasized)
+                                Text(stringResource(R.string.common_page_count_other, count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
                 if (count > 1) {
-                    val length = partLength.toIntOrNull()?.takeIf { it in 1 until count }
+                    SectionLabel(stringResource(R.string.tools_step_configure))
                     OutlinedTextField(
                         value = partLength,
                         onValueChange = { partLength = it },
+                        modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.tool_split_pages_per_file)) },
                         supportingText = {
                             Text(
@@ -139,11 +223,20 @@ fun ToolsScreen(model: LectorViewModel) {
                         singleLine = true,
                         isError = length == null
                     )
+                } else if (count == 1) {
+                    Text(stringResource(R.string.tool_split_min_pages), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+                    horizontalArrangement = Arrangement.End
+                ) {
                     Button(onClick = { archive.launch(mode.filename) }, enabled = length != null) {
+                        Icon(Icons.Default.SaveAlt, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(LectorSpacing.sm))
                         Text(stringResource(R.string.tool_save_zip))
                     }
-                } else if (count == 1) {
-                    Text(stringResource(R.string.tool_split_min_pages))
                 }
             }
         } else if (mode == ToolMode.PDF_TO_IMAGE) {
@@ -367,19 +460,44 @@ fun ToolsScreen(model: LectorViewModel) {
 }
 
 @Composable
-private fun SimplePdfTool(state: ToolState, choose: () -> Unit, label: String, run: () -> Unit) {
+private fun ColumnScope.SimplePdfTool(state: ToolState, choose: () -> Unit, label: String, run: () -> Unit) {
+    val input = state.files.singleOrNull()
     Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
+        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(LectorSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
     ) {
-        val input = state.files.singleOrNull()
+        SectionLabel(stringResource(R.string.tools_step_choose))
         FilledTonalButton(onClick = choose) {
+            Icon(Icons.Default.FolderOpen, null, Modifier.size(LectorSpacing.iconSizeSm))
+            Spacer(Modifier.width(LectorSpacing.sm))
             Text(stringResource(if (input == null) R.string.tool_choose_pdf else R.string.tool_change_pdf))
         }
         if (input != null) {
-            Text(input.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(stringResource(R.string.common_page_count_other, input.sizes.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = run) { Text(label) }
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(LectorSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                ) {
+                    IconBadge(Icons.Default.PictureAsPdf)
+                    Column(Modifier.weight(1f)) {
+                        Text(input.source.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(
+                            text = stringResource(R.string.common_page_count_other, input.sizes.size),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+            horizontalArrangement = Arrangement.End
+        ) {
+            Button(onClick = run, enabled = input != null) { Text(label) }
         }
     }
 }
