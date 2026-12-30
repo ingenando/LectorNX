@@ -3,6 +3,7 @@ package com.cloudnx.lectorpdf
 import android.app.Application
 import android.net.Uri
 import android.util.LruCache
+import androidx.annotation.StringRes
 import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -109,6 +110,10 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        if (args.isEmpty()) getApplication<Application>().getString(id)
+        else getApplication<Application>().getString(id, *args)
+
     private suspend fun clearDraftStore(uri: String) {
         val ack = kotlinx.coroutines.CompletableDeferred<Unit>()
         draftSaveQueue.send(DraftWriteOp.Clear(uri, ack))
@@ -185,7 +190,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             back()
             return
         }
-        action("Guardando anotaciones…") {
+        action(str(R.string.busy_saving_annotations)) {
             formDraftSaver.flush(id)
             val (removed, changed) = overlay.toCommitBatch()
             repository.dao.applyAnnotations(removed, changed)
@@ -200,7 +205,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     fun discardAnnotationDraftsAndBack() {
         val current = reader.value ?: return
         val id = current.session.document.uri
-        action("Descartando borrador…") {
+        action(str(R.string.busy_discarding_draft)) {
             formDraftSaver.flush(id)
             draftOverlays.remove(id)
             pendingNotes.remove(id)
@@ -217,7 +222,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         openDocument(request.uri, request.flags, password)
     }
 
-    private fun openDocument(uri: Uri, flags: Int, password: String) = action("Abriendo PDF…") {
+    private fun openDocument(uri: Uri, flags: Int, password: String) = action(str(R.string.busy_opening_pdf)) {
         passwordRequest.value = null
         reader.value?.session?.document?.uri?.let { formDraftSaver.flush(it) }
         formDraftSaver.flush(uri.toString())
@@ -292,10 +297,10 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     fun update(change: (Preferences) -> Preferences) = viewModelScope.launch { repository.settings.update(change) }
     fun reset() = viewModelScope.launch { repository.settings.reset() }
     fun refreshCache() = viewModelScope.launch { cache.value = repository.cacheSize() }
-    fun clearCache() = action("Borrando miniaturas…") {
+    fun clearCache() = action(str(R.string.busy_clearing_cache)) {
         repository.clearThumbnails()
         cache.value = repository.cacheSize()
-        notice("Caché de miniaturas borrada.")
+        notice(str(R.string.notice_cache_cleared))
     }
 
     fun toggleBookmark(page: Int) {
@@ -314,11 +319,11 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectAll(ready: (List<Selection>) -> Unit) = action("Seleccionando texto…") {
+    fun selectAll(ready: (List<Selection>) -> Unit) = action(str(R.string.busy_selecting_text)) {
         val current = reader.value ?: return@action
-        if (!current.session.info.rights.copy) { notice("El PDF restringe copiar texto."); return@action }
+        if (!current.session.info.rights.copy) { notice(str(R.string.notice_pdf_restricts_copy)); return@action }
         val selection = withContext(Dispatchers.IO) { PdfEngine.selectAll(current.session.source.file) }
-        if (selection.isEmpty()) notice("Este PDF no tiene texto seleccionable.")
+        if (selection.isEmpty()) notice(str(R.string.notice_pdf_no_selectable_text))
         else ready(selection)
     }
 
@@ -371,7 +376,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun annotate(page: Int, kind: String, boxes: List<Box>, color: Int, note: String = "", size: Float = 14f) {
         val session = reader.value?.session ?: return
-        if (!session.info.rights.annotate) { notice("El PDF restringe las anotaciones."); return }
+        if (!session.info.rights.annotate) { notice(str(R.string.notice_pdf_restricts_annotations)); return }
         val id = session.document.uri
         val geometry = boxes.joinToString(";") { "${it.left},${it.top},${it.right},${it.bottom}" }
         val annotation = Annotation(UUID.randomUUID().toString(), id, page, kind, color, geometry, note, size, preferences.value.autoSave)
@@ -535,7 +540,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun export(destination: Uri, name: String, flatten: Boolean, form: Boolean) {
         val current = reader.value ?: return
-        action(if (form) "Guardando formulario…" else "Guardando anotaciones…") {
+        action(str(if (form) R.string.busy_saving_form else R.string.busy_saving_annotations)) {
             val id = current.session.document.uri
             formDraftSaver.cancelPending(id)
             repository.export(current.session, destination, name, current.annotations, current.form, flatten)
@@ -555,21 +560,24 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
                     } else value
                 }
             }
-            notice(if (form) "Formulario guardado." else "Copia con anotaciones guardada.")
+            notice(str(if (form) R.string.notice_form_saved else R.string.notice_annotated_copy_saved))
         }
     }
 
-    fun shareAnnotated(ready: (PreparedShare) -> Unit) = action("Preparando copia con anotaciones…") {
+    fun shareAnnotated(ready: (PreparedShare) -> Unit) = action(str(R.string.busy_preparing_annotated_copy)) {
         val current = reader.value ?: return@action
         ready(repository.shareAnnotated(current.session, current.annotations, current.form))
     }
 
-    fun sharePdf(document: Document, ready: (PreparedShare) -> Unit) = action("Preparando archivo PDF…") {
+    fun sharePdf(document: Document, ready: (PreparedShare) -> Unit) = action(str(R.string.busy_preparing_pdf)) {
         ready(repository.shareDocument(document))
     }
     fun shareImages(session: ReaderSession, pages: List<Int>, ready: (PreparedShare) -> Unit) =
-        action(if (pages.size == 1) "Generando imagen…" else "Generando ${pages.size} imágenes…") {
-            if (!session.info.rights.copy) { notice("El PDF restringe copiar páginas como imagen."); return@action }
+        action(
+            if (pages.size == 1) str(R.string.busy_generating_image_one)
+            else str(R.string.busy_generating_image_many, pages.size)
+        ) {
+            if (!session.info.rights.copy) { notice(str(R.string.notice_pdf_restricts_copy_images)); return@action }
             ready(repository.shareImages(session, pages, preferences.value.dpi, pageAnnotations(session)))
         }
 
@@ -577,16 +585,19 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         reader.value?.takeIf { it.session == session }?.annotations.orEmpty().groupBy(Annotation::page)
 
     fun saveImages(session: ReaderSession, pages: List<Int>) =
-        action(if (pages.size == 1) "Guardando imagen…" else "Guardando ${pages.size} imágenes…") {
-            if (!session.info.rights.copy) { notice("El PDF restringe copiar páginas como imagen."); return@action }
+        action(
+            if (pages.size == 1) str(R.string.busy_saving_image_one)
+            else str(R.string.busy_saving_image_many, pages.size)
+        ) {
+            if (!session.info.rights.copy) { notice(str(R.string.notice_pdf_restricts_copy_images)); return@action }
             val notes = pageAnnotations(session)
             val dpi = preferences.value.dpi
             val saved = pages.distinct().sorted().map { page ->
                 repository.saveImage(session, page, dpi, notes[page].orEmpty())
             }
             if (saved.isNotEmpty()) {
-                val message = if (saved.size == 1) "Imagen guardada en Imágenes/Lector NX"
-                    else "${saved.size} imágenes guardadas en Imágenes/Lector NX"
+                val message = if (saved.size == 1) str(R.string.notice_image_saved_one)
+                    else str(R.string.notice_image_saved_many, saved.size)
                 notice(message, saved.first())
             }
         }
@@ -596,7 +607,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         tool.value.images.forEach(repository::release)
         tool.value = ToolState(mode)
     }
-    fun inputs(uris: List<Uri>, flags: Int) = action("Preparando vista previa…") {
+    fun inputs(uris: List<Uri>, flags: Int) = action(str(R.string.busy_preparing_preview)) {
         val current = tool.value
         val mode = current.mode ?: return@action
         val results = current.files.toMutableList()
@@ -616,7 +627,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         val order = if (mode == ToolMode.REORDER) results.singleOrNull()?.sizes?.indices?.toList().orEmpty() else emptyList()
         tool.value = current.copy(files = results, selected = initial, rotations = emptyMap(), order = order)
     }
-    fun imageInputs(uris: List<Uri>, flags: Int) = action("Abriendo imágenes…") {
+    fun imageInputs(uris: List<Uri>, flags: Int) = action(str(R.string.busy_opening_images)) {
         val current = tool.value
         if (current.mode != ToolMode.IMAGE_TO_PDF) return@action
         val images = current.images.toMutableList()
@@ -636,7 +647,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         tool.value = current.copy(images = current.images.filterIndexed { i, _ -> i != index })
     }
 
-    fun convertToImages(format: ImageFormat, send: ((PreparedShare) -> Unit)? = null) = action("Convirtiendo páginas…") {
+    fun convertToImages(format: ImageFormat, send: ((PreparedShare) -> Unit)? = null) = action(str(R.string.busy_converting_pages)) {
         val current = tool.value
         val input = current.files.singleOrNull() ?: return@action
         val pages = current.selected.sorted()
@@ -645,11 +656,15 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         if (send != null) send(repository.shareConvertedPages(input, pages, dpi, format))
         else {
             val saved = pages.map { repository.saveConvertedPage(input, it, dpi, format) }
-            notice(if (saved.size == 1) "Imagen guardada en Imágenes/Lector NX" else "${saved.size} imágenes guardadas en Imágenes/Lector NX", saved.first())
+            notice(
+                if (saved.size == 1) str(R.string.notice_image_saved_one)
+                else str(R.string.notice_image_saved_many, saved.size),
+                saved.first()
+            )
         }
     }
 
-    fun shareConvertedPdf(send: (PreparedShare) -> Unit) = action("Creando PDF…") {
+    fun shareConvertedPdf(send: (PreparedShare) -> Unit) = action(str(R.string.busy_creating_pdf)) {
         send(repository.shareImagesAsPdf(tool.value.images))
     }
 
@@ -681,41 +696,44 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             current.copy(rotations = rotations.filterValues { it != 0 })
         }
     }
-    internal fun preparePrint(ready: (PrintablePdf) -> Unit) = action("Preparando impresión…") {
+    internal fun preparePrint(ready: (PrintablePdf) -> Unit) = action(str(R.string.busy_preparing_print)) {
         val input = tool.value.files.singleOrNull() ?: return@action
         ready(repository.printable(input.source, input.sizes.size))
     }
 
-    internal fun printReader(ready: (PrintablePdf) -> Unit) = action("Preparando impresión…") {
+    internal fun printReader(ready: (PrintablePdf) -> Unit) = action(str(R.string.busy_preparing_print)) {
         val current = reader.value ?: return@action
         val session = current.session
         ready(repository.printable(session.source, session.info.sizes.size, session.info.rights,
             session.document.uri, current.annotations, current.form))
     }
 
-    fun splitPdf(destination: Uri, pagesPerPart: Int) = action("Dividiendo el PDF…") {
+    fun splitPdf(destination: Uri, pagesPerPart: Int) = action(str(R.string.busy_splitting_pdf)) {
         val input = tool.value.files.singleOrNull() ?: return@action
         val count = repository.splitPdf(input, destination, pagesPerPart)
-        notice("ZIP guardado · $count archivos PDF")
+        notice(str(R.string.notice_zip_saved, count))
     }
 
-    fun runTool(destination: Uri) = action("Creando el PDF…") {
+    fun runTool(destination: Uri) = action(str(R.string.busy_creating_the_pdf)) {
         val current = tool.value
         val mode = current.mode ?: return@action
         if (mode == ToolMode.IMAGE_TO_PDF) {
             repository.convertImagesToPdf(current.images, destination)
-            notice("PDF guardado · ${current.images.size} páginas")
+            notice(
+                if (current.images.size == 1) str(R.string.notice_pdf_saved_one)
+                else str(R.string.notice_pdf_saved_many, current.images.size)
+            )
             return@action
         }
         if (mode == ToolMode.OCR) {
             val input = current.files.singleOrNull() ?: return@action
             val count = repository.recognizePdf(input, destination, current.selected) { page, total ->
-                busy.value = "Reconociendo texto · $page de $total"
+                busy.value = str(R.string.busy_ocr_progress, page, total)
             }
             notice(when (count) {
-                0 -> "Copia guardada · no se añadió texto"
-                1 -> "Texto añadido a 1 página"
-                else -> "Texto añadido a $count páginas"
+                0 -> str(R.string.notice_ocr_none)
+                1 -> str(R.string.notice_ocr_one)
+                else -> str(R.string.notice_ocr_many, count)
             })
             return@action
         }
@@ -723,11 +741,11 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             val input = current.files.singleOrNull() ?: return@action
             val saved = repository.compressPdf(input, destination)
             val formatted = android.text.format.Formatter.formatFileSize(getApplication(), saved)
-            notice(if (saved > 0) "PDF guardado · reducción de $formatted" else "Copia guardada · el tamaño se mantuvo")
+            notice(if (saved > 0) str(R.string.notice_compressed_saved, formatted) else str(R.string.notice_compressed_same))
             return@action
         }
         val pages = repository.executeTool(current.files, destination, current.selected, current.rotations, current.order, mode)
-        notice(if (pages == 1) "PDF guardado · 1 página" else "PDF guardado · $pages páginas")
+        notice(if (pages == 1) str(R.string.notice_pdf_saved_one) else str(R.string.notice_pdf_saved_many, pages))
     }
 
     override fun onCleared() {

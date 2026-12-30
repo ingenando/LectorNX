@@ -23,17 +23,18 @@ import java.io.File
 internal data class PrintablePdf(val file: File, val title: String, val count: Int)
 
 internal fun printPdf(context: Context, model: LectorViewModel, pdf: PrintablePdf) {
+    val appContext = context.applicationContext
     try {
         val manager = context.getSystemService(PrintManager::class.java)
-            ?: error("La impresión no está disponible en este dispositivo.")
-        manager.print(pdf.title, PdfPrintAdapter(pdf), null)
+            ?: error(appContext.getString(R.string.print_unavailable_device))
+        manager.print(pdf.title, PdfPrintAdapter(appContext, pdf), null)
     } catch (failure: RuntimeException) {
         pdf.file.delete()
-        model.notice(failure.message ?: "La impresión no está disponible.")
+        model.notice(failure.message ?: appContext.getString(R.string.print_unavailable))
     }
 }
 
-private class PdfPrintAdapter(private val pdf: PrintablePdf) : PrintDocumentAdapter() {
+private class PdfPrintAdapter(private val appContext: Context, private val pdf: PrintablePdf) : PrintDocumentAdapter() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onLayout(old: PrintAttributes?, new: PrintAttributes, signal: CancellationSignal,
@@ -64,7 +65,7 @@ private class PdfPrintAdapter(private val pdf: PrintablePdf) : PrintDocumentAdap
             try {
                 withContext(Dispatchers.IO) {
                     ParcelFileDescriptor.AutoCloseOutputStream(destination).use { out ->
-                        require(selected.isNotEmpty()) { "No hay páginas para imprimir." }
+                        require(selected.isNotEmpty()) { appContext.getString(R.string.print_no_pages) }
                         val subset = if (selected.size == pdf.count) null
                             else File.createTempFile("impresion-", ".pdf", pdf.file.parentFile)
                         try {
@@ -86,7 +87,7 @@ private class PdfPrintAdapter(private val pdf: PrintablePdf) : PrintDocumentAdap
             } catch (_: CancellationException) {
                 callback.onWriteCancelled()
             } catch (_: Exception) {
-                callback.onWriteFailed("No se pudo preparar el PDF para imprimir.")
+                callback.onWriteFailed(appContext.getString(R.string.print_prepare_failed))
             } finally {
                 runCatching { destination.close() }
                 signal.setOnCancelListener(null)

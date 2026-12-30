@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -29,37 +30,58 @@ internal fun SignaturePad(close: () -> Unit, place: (List<List<Offset>>) -> Unit
     val completed = remember { mutableStateListOf<List<Offset>>() }
     val active = remember { mutableStateListOf<Offset>() }
     val ink = MaterialTheme.colorScheme.onSurface
-    AlertDialog(onDismissRequest = close, title = { Text("Firma manuscrita") }, text = {
-        Canvas(Modifier.fillMaxWidth().aspectRatio(PAD_RATIO).clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .semantics { contentDescription = "Área para dibujar la firma" }
-            .pointerInput(Unit) {
-                fun normalized(point: Offset) = Offset(
-                    (point.x / size.width).coerceIn(0f, 1f), (point.y / size.height).coerceIn(0f, 1f)
-                )
-                detectDragGestures(
-                    onDragStart = { active.clear(); active.add(normalized(it)) },
-                    onDragEnd = { if (active.size > 1) completed.add(active.toList()); active.clear() },
-                    onDragCancel = { active.clear() }
-                ) { change, _ ->
-                    change.consume()
-                    active.add(normalized(change.position))
-                }
-            }) {
-            for (stroke in completed + listOf(active)) {
-                for (index in 1 until stroke.size) {
-                    val first = stroke[index - 1]
-                    val last = stroke[index]
-                    drawLine(ink, Offset(first.x * size.width, first.y * size.height),
-                        Offset(last.x * size.width, last.y * size.height), 2.dp.toPx(), StrokeCap.Round)
+    val areaDescription = stringResource(R.string.signature_area_cd)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.signature_title), style = MaterialTheme.typography.headlineSmallEmphasized) },
+        text = {
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(PAD_RATIO)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .semantics { contentDescription = areaDescription }
+                    .pointerInput(Unit) {
+                        fun normalized(point: Offset) = Offset(
+                            (point.x / size.width).coerceIn(0f, 1f), (point.y / size.height).coerceIn(0f, 1f)
+                        )
+                        detectDragGestures(
+                            onDragStart = { active.clear(); active.add(normalized(it)) },
+                            onDragEnd = { if (active.size > 1) completed.add(active.toList()); active.clear() },
+                            onDragCancel = { active.clear() }
+                        ) { change, _ ->
+                            change.consume()
+                            active.add(normalized(change.position))
+                        }
+                    }
+            ) {
+                for (stroke in completed + listOf(active)) {
+                    for (index in 1 until stroke.size) {
+                        val first = stroke[index - 1]
+                        val last = stroke[index]
+                        drawLine(
+                            ink,
+                            Offset(first.x * size.width, first.y * size.height),
+                            Offset(last.x * size.width, last.y * size.height),
+                            2.dp.toPx(),
+                            StrokeCap.Round
+                        )
+                    }
                 }
             }
+        },
+        confirmButton = {
+            Button(onClick = { place(completed.toList()) }, enabled = completed.isNotEmpty()) {
+                Text(stringResource(R.string.signature_place))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { completed.clear(); active.clear() }, enabled = completed.isNotEmpty()) {
+                Text(stringResource(R.string.signature_clear))
+            }
         }
-    }, confirmButton = {
-        Button(onClick = { place(completed.toList()) }, enabled = completed.isNotEmpty()) { Text("Colocar") }
-    }, dismissButton = {
-        TextButton(onClick = { completed.clear(); active.clear() }, enabled = completed.isNotEmpty()) { Text("Limpiar") }
-    })
+    )
 }
 
 internal fun placeSignature(strokes: List<List<Offset>>, point: Offset, page: PageSize): List<List<Offset>> {
