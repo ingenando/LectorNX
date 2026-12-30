@@ -43,6 +43,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { test ->
+            test.dependsOn(tasks.named("extractPdfBoxTestResources"))
+            test.classpath += files(layout.buildDirectory.dir("generated/pdfbox-test-resources"))
+        }
+    }
     packaging.resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
 }
 androidComponents {
@@ -54,6 +61,21 @@ androidComponents {
 }
 kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_17
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+val pdfboxTestAssets = configurations.create("pdfboxTestAssets") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+val extractPdfBoxTestResources = tasks.register<Sync>("extractPdfBoxTestResources") {
+    from(pdfboxTestAssets.elements.map { locations -> locations.map { zipTree(it.asFile) } }) {
+        include("assets/com/tom_roush/**")
+        eachFile { path = path.removePrefix("assets/") }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("generated/pdfbox-test-resources"))
+}
 
 dependencies {
     implementation(libs.material)
@@ -67,4 +89,7 @@ dependencies {
     implementation(libs.datastore)
     implementation(libs.pdfbox)
     implementation(libs.ocr)
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    pdfboxTestAssets(libs.pdfbox)
 }
