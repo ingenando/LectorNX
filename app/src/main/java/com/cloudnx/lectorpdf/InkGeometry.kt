@@ -8,7 +8,7 @@ internal enum class InkMode { DRAW, ERASE }
 internal fun encodeStrokes(strokes: List<List<Offset>>) =
     strokes.joinToString("|") { stroke -> stroke.joinToString(";") { "${it.x},${it.y}" } }
 
-internal fun Annotation.strokes(): List<List<Offset>> = geometry.split('|').mapNotNull { stroke ->
+internal fun decodeStrokes(encoded: String): List<List<Offset>> = encoded.split('|').mapNotNull { stroke ->
     stroke.split(';').mapNotNull point@{ point ->
         val parts = point.split(',')
         if (parts.size != 2) return@point null
@@ -17,6 +17,8 @@ internal fun Annotation.strokes(): List<List<Offset>> = geometry.split('|').mapN
         Offset(x, y).takeIf { x.isFinite() && y.isFinite() }
     }.takeIf { it.size >= 2 }
 }
+
+internal fun Annotation.strokes(): List<List<Offset>> = decodeStrokes(geometry)
 
 internal fun strokeBounds(strokes: List<List<Offset>>, paddingX: Float, paddingY: Float): Box {
     val points = strokes.flatten()

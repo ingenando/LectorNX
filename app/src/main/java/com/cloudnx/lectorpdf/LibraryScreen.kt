@@ -387,6 +387,43 @@ fun LibraryScreen(model: LectorViewModel) {
                         share = document
                     }
                 }
+                val directTools = remember {
+                    listOf(
+                        ToolMode.MERGE,
+                        ToolMode.SPLIT,
+                        ToolMode.EXTRACT,
+                        ToolMode.ROTATE,
+                        ToolMode.DELETE,
+                        ToolMode.REORDER,
+                        ToolMode.COMPRESS,
+                        ToolMode.OCR,
+                        ToolMode.PDF_TO_IMAGE,
+                        ToolMode.PROTECT,
+                        ToolMode.UNPROTECT
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)) {
+                    SectionLabel(stringResource(R.string.library_tools_heading))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                    ) {
+                        for (toolMode in directTools) {
+                            AssistChip(
+                                onClick = {
+                                    options = null
+                                    model.openToolFromLibrary(document, toolMode)
+                                },
+                                label = { Text(stringResource(toolMode.labelRes)) },
+                                leadingIcon = {
+                                    Icon(toolMode.icon(), null, Modifier.size(18.dp))
+                                }
+                            )
+                        }
+                    }
+                }
                 val libraryActionsCount = if (document.recent) 3 else 2
                 Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                     SectionLabel(stringResource(R.string.library_sheet_title))

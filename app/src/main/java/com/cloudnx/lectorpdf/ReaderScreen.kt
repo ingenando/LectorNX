@@ -71,6 +71,7 @@ import com.cloudnx.lectorpdf.ui.theme.LectorShapes
 import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -164,10 +165,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val search by model.search.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val history by model.annotationHistory.collectAsStateWithLifecycle()
+    val savedSignatures by model.savedSignatures.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -363,6 +366,18 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         else bars = true
     }
 
+    val readAloud = remember(document.uri) {
+        ReadAloudController(
+            context = context,
+            scope = coroutineScope,
+            totalPages = total,
+            loadPageText = { idx -> model.text(session, idx).text },
+            onPageChanged = { targetPage -> if (targetPage != page) go(targetPage) },
+            onNotice = { resId -> model.notice(resources.getString(resId)) }
+        )
+    }
+    val readAloudState by readAloud.state.collectAsStateWithLifecycle()
+
     val showBars = bars || searching || draft != null || activeGroup != null
 
     LaunchedEffect(showBars, prefs.fullscreen) {
@@ -390,9 +405,10 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             hit = search.results.lastIndex
         }
     }
-    DisposableEffect(lifecycle, document.uri) {
+    DisposableEffect(lifecycle, document.uri, readAloud) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                readAloud.stop()
                 model.progress(currentProgress)
                 model.flushFormDraft()
             }
@@ -400,6 +416,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            readAloud.release()
             model.progress(currentProgress)
             model.flushFormDraft()
         }
@@ -414,6 +431,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             selection.isNotEmpty() -> clearSelectionOnly()
             activeGroup != null -> finishGroup()
             tool != null -> clearSelection()
+            readAloudState.active -> readAloud.stop()
             else -> leave()
         }
     }
@@ -753,7 +771,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.md),
-            visible = (showBars || editing != null) && selection.isEmpty(),
+            visible = (showBars || editing != null || readAloudState.active) && selection.isEmpty(),
             enter = LectorMotion.toolbarEnter(),
             exit = LectorMotion.toolbarExit()
         ) {
@@ -761,7 +779,18 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
             ) {
-                if (editing == null && activeGroup == null && total > 1) {
+                if (readAloudState.active) {
+                    ReadAloudBar(
+                        state = readAloudState,
+                        onPrev = { readAloud.stepPage(-1) },
+                        onTogglePlay = readAloud::togglePlayPause,
+                        onNext = { readAloud.stepPage(1) },
+                        onCycleSpeed = readAloud::cycleSpeed,
+                        onStop = readAloud::stop
+                    )
+                }
+
+                if (showBars && editing == null && activeGroup == null && total > 1) {
                     Surface(
                         shape = LectorShapes.Pill,
                         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f),
@@ -849,7 +878,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                             Icon(Icons.Default.Check, stringResource(R.string.reader_free_text_place_cd))
                         }
                     }
-                } else {
+                } else if (showBars) {
                     val enterTransition = LectorMotion.toolbarEnter()
                     val exitTransition = LectorMotion.toolbarExit()
                     AnimatedContent(
@@ -886,10 +915,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                                                     tool = ReaderAction.DRAW
                                                 }
                                                 ToolbarGroup.SIGN -> {
-                                                    if (signature == null) {
-                                                        panel = "signature"
-                                                    } else {
+                                                    if (signature != null) {
                                                         tool = ReaderAction.SIGN
+                                                    } else if (savedSignatures.isNotEmpty()) {
+                                                        panel = "savedSignatures"
+                                                    } else {
+                                                        panel = "signature"
                                                     }
                                                 }
                                             }
@@ -1026,9 +1057,15 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
 
                                     ToolbarGroup.SIGN -> {
                                         Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
                                         ) {
+                                            FilledTonalButton(onClick = { panel = "savedSignatures" }) {
+                                                Icon(Icons.Default.Bookmarks, null, Modifier.size(18.dp))
+                                                Spacer(Modifier.width(LectorSpacing.xs))
+                                                Text(stringResource(R.string.signature_saved_button))
+                                            }
                                             FilledTonalButton(onClick = { panel = "signature" }) {
                                                 Icon(Icons.Default.Gesture, null, Modifier.size(18.dp))
                                                 Spacer(Modifier.width(LectorSpacing.xs))
@@ -1079,7 +1116,9 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                 ToolMode.SPLIT to Icons.Default.ContentCut,
                 ToolMode.COMPRESS to Icons.Default.Compress,
                 ToolMode.OCR to Icons.Default.DocumentScanner,
-                ToolMode.PDF_TO_IMAGE to Icons.Default.Image
+                ToolMode.PDF_TO_IMAGE to Icons.Default.Image,
+                ToolMode.PROTECT to Icons.Default.Lock,
+                ToolMode.UNPROTECT to Icons.Default.LockOpen
             )
 
             LazyColumn(
@@ -1191,7 +1230,19 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                         SectionLabel(stringResource(R.string.reader_menu_section_reading))
                         SegmentedActionRow(
                             index = 0,
-                            count = 1,
+                            count = 2,
+                            icon = Icons.Default.RecordVoiceOver,
+                            title = stringResource(R.string.reader_action_read_aloud),
+                            detail = stringResource(R.string.reader_action_read_aloud_detail),
+                            onClick = {
+                                menu = false
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                readAloud.startFrom(page)
+                            }
+                        )
+                        SegmentedActionRow(
+                            index = 1,
+                            count = 2,
                             icon = Icons.Default.Tune,
                             title = stringResource(R.string.reader_action_controls),
                             detail = stringResource(R.string.reader_action_controls_detail),
@@ -1218,8 +1269,28 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         )
         "share" -> ShareSheet(model, document, session, page, close, lastImagePages) { lastImagePages = it }
         "controls" -> ReaderControls(model, prefs, zoom, { zoom = it }, close)
-        "signature" -> SignaturePad(close) {
-            signature = it
+        "savedSignatures" -> SavedSignaturesSheet(
+            signatures = savedSignatures,
+            onDismiss = close,
+            onNewSignature = { panel = "signature" },
+            onSelect = { saved ->
+                signature = saved.strokes
+                activeGroup = ToolbarGroup.SIGN
+                tool = ReaderAction.SIGN
+                close()
+                model.notice(resources.getString(R.string.notice_tap_page_signature))
+            },
+            onDelete = { saved ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                model.deleteSignature(saved.id)
+            }
+        )
+        "signature" -> SignaturePad(
+            close = close,
+            defaultName = stringResource(R.string.signature_default_name, savedSignatures.size + 1)
+        ) { strokes, saveForReuse, name ->
+            if (saveForReuse) model.saveSignature(strokes, name)
+            signature = strokes
             activeGroup = ToolbarGroup.SIGN
             tool = ReaderAction.SIGN
             close()
@@ -1758,3 +1829,93 @@ private fun NoteDialog(
         }
     )
 }
+
+@Composable
+private fun ReadAloudBar(
+    state: ReadAloudState,
+    onPrev: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onStop: () -> Unit
+) {
+    val speedFormatted = when {
+        state.rate == 1.0f -> "1"
+        state.rate == 2.0f -> "2"
+        state.rate == 1.5f -> "1.5"
+        else -> "%.2f".format(Locale.US, state.rate)
+    }
+    val statusText = when {
+        state.loading -> stringResource(R.string.tts_loading)
+        state.playing -> stringResource(R.string.tts_reading_page, state.page + 1, state.totalPages.coerceAtLeast(1))
+        else -> stringResource(R.string.tts_paused_page, state.page + 1, state.totalPages.coerceAtLeast(1))
+    }
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+            ) {
+                if (state.loading) {
+                    LectorLoadingIndicator(Modifier.size(20.dp))
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.RecordVoiceOver,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = statusText,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLargeEmphasized
+                )
+                TextButton(
+                    onClick = onCycleSpeed,
+                    contentPadding = PaddingValues(horizontal = LectorSpacing.sm, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.tts_speed_label, speedFormatted),
+                        style = MaterialTheme.typography.labelMediumEmphasized
+                    )
+                }
+                IconButton(onClick = onStop) {
+                    Icon(Icons.Default.Close, stringResource(R.string.tts_stop_cd))
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onPrev, enabled = state.page > 0) {
+                    Icon(Icons.Default.SkipPrevious, stringResource(R.string.tts_prev_page_cd))
+                }
+                FilledIconButton(onClick = onTogglePlay) {
+                    Icon(
+                        imageVector = if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = stringResource(if (state.playing) R.string.tts_pause_cd else R.string.tts_play_cd)
+                    )
+                }
+                IconButton(onClick = onNext, enabled = state.page + 1 < state.totalPages) {
+                    Icon(Icons.Default.SkipNext, stringResource(R.string.tts_next_page_cd))
+                }
+            }
+        }
+    }
+}
+
