@@ -91,16 +91,21 @@ internal fun ColumnScope.PdfToImages(model: LectorViewModel, state: ToolState, o
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(LectorSpacing.lg), horizontalArrangement = Arrangement.End) {
-        OutlinedButton(enabled = state.selected.isNotEmpty(), onClick = {
-            if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            } else model.convertToImages(format)
-        }) { Text(stringResource(R.string.common_save)) }
-        Spacer(Modifier.width(LectorSpacing.sm))
-        Button(enabled = state.selected.isNotEmpty(), onClick = {
-            model.convertToImages(format) { launchShare(context, model, it) }
-        }) { Text(stringResource(R.string.common_share)) }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(enabled = state.selected.isNotEmpty(), onClick = {
+                model.convertToImages(format) { launchShare(context, model, it) }
+            }) { Text(stringResource(R.string.common_share)) }
+            Button(enabled = state.selected.isNotEmpty(), onClick = {
+                if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else model.convertToImages(format)
+            }) { Text(stringResource(R.string.common_save)) }
+        }
     }
 }
 
@@ -124,37 +129,44 @@ internal fun ColumnScope.ImagesToPdf(model: LectorViewModel, state: ToolState, s
             Spacer(Modifier.width(LectorSpacing.sm))
             Text(stringResource(if (state.images.isEmpty()) R.string.tool_img_to_pdf_choose else R.string.tool_img_to_pdf_add))
         }
-        Text(stringResource(R.string.tool_img_to_pdf_hint))
+        Text(stringResource(R.string.tool_img_to_pdf_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     LazyColumn(
         modifier = Modifier.weight(1f).padding(horizontal = LectorSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
     ) {
         itemsIndexed(state.images, key = { _, image -> image.uri }) { index, image ->
-            SectionCard {
-                ListItem(
-                    headlineContent = { Text(image.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(stringResource(R.string.common_page_number, index + 1)) },
-                    leadingContent = { IconBadge(Icons.Default.Image) },
-                    trailingContent = {
-                        IconButton(onClick = { model.removeToolImage(index) }) {
-                            Icon(Icons.Default.Close, stringResource(R.string.tool_img_to_pdf_remove_cd))
-                        }
-                    },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-                )
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(index = index, count = state.images.size),
+                colors = ListItemDefaults.segmentedColors(),
+                leadingContent = { IconBadge(Icons.Default.Image) },
+                supportingContent = { Text(stringResource(R.string.common_page_number, index + 1)) },
+                trailingContent = {
+                    IconButton(onClick = { model.removeToolImage(index) }) {
+                        Icon(Icons.Default.Close, stringResource(R.string.tool_img_to_pdf_remove_cd))
+                    }
+                }
+            ) {
+                Text(image.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmallEmphasized)
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(LectorSpacing.lg), horizontalArrangement = Arrangement.End) {
-        OutlinedButton(onClick = save, enabled = state.images.isNotEmpty()) { Text(stringResource(R.string.common_save)) }
-        Spacer(Modifier.width(LectorSpacing.sm))
-        Button(enabled = state.images.isNotEmpty(), onClick = {
-            model.shareConvertedPdf { launchShare(context, model, it) }
-        }) {
-            Icon(Icons.Default.PictureAsPdf, null, Modifier.size(LectorSpacing.iconSizeSm))
-            Spacer(Modifier.width(LectorSpacing.sm))
-            Text(stringResource(R.string.tool_img_to_pdf_share))
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(enabled = state.images.isNotEmpty(), onClick = {
+                model.shareConvertedPdf { launchShare(context, model, it) }
+            }) {
+                Text(stringResource(R.string.tool_img_to_pdf_share))
+            }
+            Button(onClick = save, enabled = state.images.isNotEmpty()) {
+                Icon(Icons.Default.PictureAsPdf, null, Modifier.size(LectorSpacing.iconSizeSm))
+                Spacer(Modifier.width(LectorSpacing.sm))
+                Text(stringResource(R.string.tool_save_pdf))
+            }
         }
     }
 }

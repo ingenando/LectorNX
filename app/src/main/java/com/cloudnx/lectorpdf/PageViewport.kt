@@ -28,12 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -44,6 +46,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -54,6 +59,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,9 +98,11 @@ internal fun PageViewport(
     reading: Reading, zoom: Float, horizontal: Float,
     target: PageJump?, notes: Map<Int, List<Annotation>>, search: Map<Int, List<Selection>>,
     activeHit: Selection?, selection: Map<Int, Selection>, firstSelectedPage: Int?, lastSelectedPage: Int?,
-    draft: TextDraft?, canSelect: Boolean, inkMode: InkMode?, onStroke: (Int, InkMode, List<Offset>) -> Unit,
+    draft: TextDraft?, canSelect: Boolean, inkMode: InkMode?, inkColor: Int, inkWidth: Float,
+    onStroke: (Int, InkMode, List<Offset>) -> Unit,
     onProgress: (Progress) -> Unit, onJumpConsumed: (Long) -> Unit, onTransform: (scale: Float, horizontalDelta: Float, focalX: Float) -> Unit, onDouble: (Offset) -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
+    onSelectionBounds: (Rect?) -> Unit,
     onMoveText: (Offset) -> Unit, onAccessibleLink: (PdfTarget) -> Unit,
     onTap: (Int, Offset) -> Unit, onReveal: () -> Unit, onScrollDirection: (towardsStart: Boolean) -> Unit
 ) {
@@ -107,6 +115,7 @@ internal fun PageViewport(
     val scrollDirection by rememberUpdatedState(onScrollDirection)
     val density = LocalDensity.current
     var verticalScroll by remember { mutableStateOf<ScrollableState?>(null) }
+    var viewportRootOffset by remember { mutableStateOf(Offset.Zero) }
     fun panVertically(delta: Float) {
         if (delta != 0f && delta.isFinite()) verticalScroll?.dispatchRawDelta(-delta)
     }
@@ -141,7 +150,9 @@ internal fun PageViewport(
     val document = session.document
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(reading.paperBackground()).clipToBounds().nestedScroll(scrollEvents)
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { viewportRootOffset = it.positionInRoot() }
+            .background(reading.paperBackground()).clipToBounds().nestedScroll(scrollEvents)
             .pointerInput(session.document.uri) { detectTapGestures(onTap = { reveal() }) }
             .pointerInput(session.document.uri, draft != null) {
                 awaitEachGesture {
@@ -183,14 +194,16 @@ internal fun PageViewport(
                 for (index in pagesOf(group)) key(index) {
                     PageSurface(model, session, index, Modifier.width(pageWidth).height(pageHeight(index)),
                         drawnWidth = with(density) { (pageWidth * zoom).toPx() },
+                        viewportRootOffset = viewportRootOffset,
                         reading = reading, horizontal = horizontal, zoom = zoom,
                         notes = notes[index].orEmpty(), matches = search[index].orEmpty(),
                         active = activeHit?.takeIf { it.page == index }, selection = selection[index],
                         startHandle = index == firstSelectedPage, endHandle = index == lastSelectedPage,
                         draft = draft?.takeIf { it.page == index }, canSelect = canSelect && inkMode == null,
-                        inkMode = inkMode, onStroke = { mode, points -> onStroke(index, mode, points) }, onTap = { onTap(index, it) },
+                        inkMode = inkMode, inkColor = inkColor, inkWidth = inkWidth,
+                        onStroke = { mode, points -> onStroke(index, mode, points) }, onTap = { onTap(index, it) },
                         onDouble = onDouble, onAccessibleLink = onAccessibleLink, onReveal = onReveal, onSelect = onSelect, onSelectionFinished = onSelectionFinished,
-                        onAdjustSelection = onAdjustSelection, onMoveText = onMoveText,
+                        onAdjustSelection = onAdjustSelection, onSelectionBounds = onSelectionBounds, onMoveText = onMoveText,
                         onPan = { dx, dy -> transform(1f, dx, .5f); panVertically(dy) })
                 }
             }
@@ -267,11 +280,14 @@ private val detailRenderer = Dispatchers.IO.limitedParallelism(1)
 @Composable
 private fun PageSurface(
     model: LectorViewModel, session: ReaderSession, index: Int, modifier: Modifier, drawnWidth: Float,
+    viewportRootOffset: Offset,
     reading: Reading, horizontal: Float, zoom: Float, notes: List<Annotation>, matches: List<Selection>, active: Selection?,
     selection: Selection?, startHandle: Boolean, endHandle: Boolean, draft: TextDraft?,
-    canSelect: Boolean, inkMode: InkMode?, onStroke: (InkMode, List<Offset>) -> Unit,
+    canSelect: Boolean, inkMode: InkMode?, inkColor: Int, inkWidth: Float,
+    onStroke: (InkMode, List<Offset>) -> Unit,
     onTap: (Offset) -> Unit, onDouble: (Offset) -> Unit, onAccessibleLink: (PdfTarget) -> Unit, onReveal: () -> Unit,
     onSelect: (Selection?) -> Unit, onSelectionFinished: (Selection?) -> Unit, onAdjustSelection: (Selection) -> Unit,
+    onSelectionBounds: (Rect?) -> Unit,
     onMoveText: (Offset) -> Unit, onPan: (Float, Float) -> Unit
 ) {
     val targetWidth = ((drawnWidth / 220f).roundToInt() * 220).coerceIn(660, 2400)
@@ -315,11 +331,13 @@ private fun PageSurface(
     val hasStartHandle by rememberUpdatedState(startHandle)
     val hasEndHandle by rememberUpdatedState(endHandle)
     val adjustSelection by rememberUpdatedState(onAdjustSelection)
+    val reportSelectionBounds by rememberUpdatedState(onSelectionBounds)
     val pan by rememberUpdatedState(onPan)
     val moveText by rememberUpdatedState(onMoveText)
     val textDraft by rememberUpdatedState(draft)
     val finishStroke by rememberUpdatedState(onStroke)
     val stroke = remember(index, inkMode) { mutableStateListOf<Offset>() }
+    var pageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     val resources = androidx.compose.ui.platform.LocalResources.current
     val pageDescription = androidx.compose.ui.res.stringResource(R.string.reader_page_cd, index + 1)
@@ -329,17 +347,44 @@ private fun PageSurface(
     fun origin(container: Float, page: Float, position: Float): Float =
         if (container >= page) (container - page) / 2f else (container - page) * position
 
-    Box(modifier.semantics {
-        contentDescription = pageDescription
-        onClick(label = showControlsLabel) { onReveal(); true }
-        customActions = session.info.links[index].orEmpty().map { link ->
-            val label = when (val target = link.target) {
-                is PdfTarget.Internal -> resources.getString(R.string.reader_go_to_page_action, target.location.page + 1)
-                is PdfTarget.Web -> resources.getString(R.string.reader_open_link_action, android.net.Uri.parse(target.url).host.orEmpty())
-            }
-            CustomAccessibilityAction(label) { onAccessibleLink(link.target); true }
+    fun publishSelectionBounds(coords: LayoutCoordinates?) {
+        val current = selection ?: return
+        if (!startHandle || coords == null || !coords.isAttached) return
+        val pagePos = coords.positionInRoot() - viewportRootOffset
+        val containerW = coords.size.width.toFloat()
+        val pageH = coords.size.height.toFloat().coerceAtLeast(1f)
+        val leftOffset = origin(containerW, drawnWidth, horizontal)
+        val bounds = current.bounds
+        reportSelectionBounds(
+            Rect(
+                left = pagePos.x + leftOffset + bounds.left * drawnWidth,
+                top = pagePos.y + bounds.top * pageH,
+                right = pagePos.x + leftOffset + bounds.right * drawnWidth,
+                bottom = pagePos.y + bounds.bottom * pageH
+            )
+        )
+    }
+
+    LaunchedEffect(selection, startHandle, drawnWidth, horizontal, viewportRootOffset, pageCoords) {
+        if (selection != null && startHandle) publishSelectionBounds(pageCoords)
+    }
+
+    Box(modifier
+        .onGloballyPositioned { coords ->
+            pageCoords = coords
+            if (selection != null && startHandle) publishSelectionBounds(coords)
         }
-    }.clipToBounds()
+        .semantics {
+            contentDescription = pageDescription
+            onClick(label = showControlsLabel) { onReveal(); true }
+            customActions = session.info.links[index].orEmpty().map { link ->
+                val label = when (val target = link.target) {
+                    is PdfTarget.Internal -> resources.getString(R.string.reader_go_to_page_action, target.location.page + 1)
+                    is PdfTarget.Web -> resources.getString(R.string.reader_open_link_action, target.url.toUri().host.orEmpty())
+                }
+                CustomAccessibilityAction(label) { onAccessibleLink(link.target); true }
+            }
+        }.clipToBounds()
         .pointerInput(index) {
             fun point(at: Offset): Offset {
                 val left = origin(size.width.toFloat(), width, horizontalState)
@@ -519,13 +564,19 @@ private fun PageSurface(
                 if (endHandle) handle(it.lastBox.right, it.lastBox.bottom)
             }
             if (stroke.isNotEmpty()) {
-                val tint = if (inkMode == InkMode.ERASE) focusColor.copy(alpha = .45f) else focusColor
+                val tint = if (inkMode == InkMode.ERASE) focusColor.copy(alpha = .45f)
+                    else Color(annotationColor(inkColor, reading == Reading.NIGHT))
+                val lineWidth = if (inkMode == InkMode.ERASE) 12.dp.toPx() else inkWidth.dp.toPx()
                 for (index in 1 until stroke.size) {
                     val from = stroke[index - 1]
                     val to = stroke[index]
-                    drawLine(tint, Offset(left + from.x * drawnWidth, from.y * height),
-                        Offset(left + to.x * drawnWidth, to.y * height),
-                        strokeWidth = if (inkMode == InkMode.ERASE) 12.dp.toPx() else 2.dp.toPx())
+                    drawLine(
+                        color = tint,
+                        start = Offset(left + from.x * drawnWidth, from.y * height),
+                        end = Offset(left + to.x * drawnWidth, to.y * height),
+                        strokeWidth = lineWidth,
+                        cap = StrokeCap.Round
+                    )
                 }
             }
             if (draft != null) {
@@ -535,7 +586,7 @@ private fun PageSurface(
                     Size(box.width * drawnWidth, box.height * height), style = Stroke(width = 2.dp.toPx()))
             }
         }
-        if (image == null && render.failure == null) CircularProgressIndicator(Modifier.align(Alignment.Center).size(26.dp), strokeWidth = 2.dp)
+        if (image == null && render.failure == null) LectorLoadingIndicator(Modifier.align(Alignment.Center).size(32.dp))
         render.failure?.let { Text(it, Modifier.align(Alignment.Center).padding(16.dp), color = if (reading == Reading.NIGHT) Color.White else Color.Black) }
     }
 }

@@ -323,9 +323,9 @@
     <!-- Ajustes -->
     <string name="settings_title">Configuración</string>
     <string name="settings_section_appearance">Apariencia</string>
-    <string name="settings_section_appearance_desc">Tema, Material You y tamaño del texto</string>
+    <string name="settings_section_appearance_desc">Tema, negro puro y color</string>
     <string name="settings_section_reading">Lectura</string>
-    <string name="settings_section_reading_desc">Páginas, pantalla y brillo</string>
+    <string name="settings_section_reading_desc">Tema del PDF, páginas, pantalla y brillo</string>
     <string name="settings_section_annotations">Anotaciones</string>
     <string name="settings_section_annotations_desc">Colores y guardado automático</string>
     <string name="settings_section_images">Imágenes y almacenamiento</string>
@@ -333,9 +333,9 @@
     <string name="settings_section_general">General</string>
     <string name="settings_section_general_desc">Idioma y valores por defecto</string>
     <string name="settings_section_about">Acerca de</string>
-    <string name="settings_section_about_desc">Versión, cambios y privacidad</string>
+    <string name="settings_section_about_desc">Versión, cambios, idioma y privacidad</string>
 
-    <string name="appearance_dark">Gris oscuro</string>
+    <string name="appearance_dark">Oscuro</string>
     <string name="appearance_dark_desc">Gris oscuro en toda la app.</string>
     <string name="appearance_amoled">Negro AMOLED</string>
     <string name="appearance_amoled_desc">Fondo negro para pantallas OLED.</string>
@@ -357,7 +357,7 @@
     <string name="accent_green">Verde</string>
     <string name="accent_purple">Morado</string>
     <string name="accent_orange">Naranja</string>
-    <string name="accent_dynamic">Material You</string>
+    <string name="accent_dynamic">Fondo de pantalla</string>
 
     <string name="mark_color_yellow">Amarillo</string>
     <string name="mark_color_green">Verde</string>
@@ -451,4 +451,61 @@
     <string name="print_unavailable">La impresión no está disponible.</string>
     <string name="print_no_pages">No hay páginas para imprimir.</string>
     <string name="print_prepare_failed">No se pudo preparar el PDF para imprimir.</string>
+
+    <!-- Fase 3: Estados, reintentar y cancelar -->
+    <string name="common_retry">Reintentar</string>
+    <string name="common_done">Listo</string>
+    <string name="busy_task_cancelled">Operación cancelada.</string>
+
+    <!-- Fase 3: Biblioteca -->
+    <string name="library_filter_all">Todos</string>
+    <string name="library_view_grid_cd">Cambiar a cuadrícula</string>
+    <string name="library_view_list_cd">Cambiar a lista</string>
+    <string name="library_sort_cd">Ordenar biblioteca</string>
+    <string name="library_empty_action">Abrir un PDF</string>
+    <string name="library_no_recent">No hay documentos recientes.</string>
+
+    <!-- Fase 3: Lector (4 grupos de barra flotante, grosor, selección, menú) -->
+    <string name="reader_group_mark">Marcar</string>
+    <string name="reader_group_write">Escribir</string>
+    <string name="reader_group_draw">Dibujar</string>
+    <string name="reader_group_sign">Firmar</string>
+    <string name="reader_ink_width_thin">Fino</string>
+    <string name="reader_ink_width_medium">Medio</string>
+    <string name="reader_ink_width_thick">Grueso</string>
+    <string name="reader_ink_color_cd">Color de lápiz</string>
+    <string name="reader_sign_new">Nueva firma</string>
+    <string name="reader_sign_place">Colocar</string>
+    <string name="reader_selection_more">Más</string>
+    <string name="reader_menu_section_navigate">Navegar</string>
+    <string name="reader_menu_section_document">Documento</string>
+    <string name="reader_menu_section_reading">Lectura</string>
+    <string name="reader_menu_tools_heading">Herramientas con este PDF</string>
+    <string name="reader_controls_theme">Tema de lectura</string>
+    <string name="reader_bookmark_toggle">Marcador</string>
+
+    <!-- Fase 3: Herramientas (cuadrícula agrupada y flujo 1-2-3) -->
+    <string name="tools_group_organize">Organizar</string>
+    <string name="tools_group_convert">Convertir</string>
+    <string name="tools_group_optimize">Optimizar</string>
+    <string name="tools_step_choose">1. Elige el archivo</string>
+    <string name="tools_step_configure">2. Configura</string>
+    <string name="tools_step_confirm">3. Confirma</string>
+
+    <!-- Fase 3: Ajustes simplificados -->
+    <string name="settings_section_storage">Almacenamiento</string>
+    <string name="settings_section_storage_desc">Calidad de imagen, caché y restablecer</string>
+    <string name="settings_theme_heading">Tema</string>
+    <string name="settings_amoled_title">Negro puro (AMOLED)</string>
+    <string name="settings_amoled_desc">Usa fondo negro puro en modo oscuro.</string>
+    <string name="settings_amoled_dark_only">Solo aplica cuando el tema está en modo oscuro.</string>
+    <string name="settings_color_heading">Color</string>
+    <string name="accent_wallpaper">Fondo de pantalla</string>
+    <string name="accent_wallpaper_short">Fondo</string>
+    <string name="settings_preview_heading">Vista previa</string>
+    <string name="settings_preview_doc_title">Manual de diseño.pdf</string>
+    <string name="settings_preview_doc_meta">Página 12 de 48 · 25 % leído</string>
+    <string name="settings_preview_action">Continuar</string>
+    <string name="settings_strike_color">Color de tachado</string>
+    <string name="settings_ink_color">Color de lápiz</string>
 </resources>

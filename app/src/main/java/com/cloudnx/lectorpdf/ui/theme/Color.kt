@@ -149,8 +149,11 @@ private fun accentRoles(accent: Accent, dark: Boolean): AccentRoles = when (acce
     )
 }
 
-private fun baseColorScheme(appearance: Appearance, dark: Boolean): ColorScheme = when {
-    appearance == Appearance.AMOLED -> darkColorScheme(
+internal fun accentSwatchColor(accent: Accent, dark: Boolean): Color =
+    accentRoles(accent, dark).primary
+
+private fun baseColorScheme(dark: Boolean, amoled: Boolean): ColorScheme = when {
+    dark && amoled -> darkColorScheme(
         background = Color(0xFF000000),
         onBackground = Color(0xFFF1F0F4),
         surface = Color(0xFF000000),
@@ -196,29 +199,6 @@ private fun baseColorScheme(appearance: Appearance, dark: Boolean): ColorScheme 
         onErrorContainer = Color(0xFFFFDAD6)
     )
 
-    appearance == Appearance.SEPIA -> lightColorScheme(
-        background = Color(0xFFF6ECDC),
-        onBackground = Color(0xFF2D2318),
-        surface = Color(0xFFFBF3E6),
-        onSurface = Color(0xFF2D2318),
-        surfaceVariant = Color(0xFFE8DAC4),
-        onSurfaceVariant = Color(0xFF564838),
-        surfaceContainerLowest = Color(0xFFFFFAF1),
-        surfaceContainerLow = Color(0xFFF8EEDF),
-        surfaceContainer = Color(0xFFF2E6D3),
-        surfaceContainerHigh = Color(0xFFEBDCC6),
-        surfaceContainerHighest = Color(0xFFE4D3BA),
-        inverseSurface = Color(0xFF392F24),
-        inverseOnSurface = Color(0xFFFBF1E2),
-        outline = Color(0xFF7B6B58),
-        outlineVariant = Color(0xFFD2C1A9),
-        scrim = Color(0xFF000000),
-        error = Color(0xFFBA1A1A),
-        onError = Color(0xFFFFFFFF),
-        errorContainer = Color(0xFFFFDAD6),
-        onErrorContainer = Color(0xFF410002)
-    )
-
     else -> lightColorScheme(
         background = Color(0xFFF8F9FC),
         onBackground = Color(0xFF191C20),
@@ -245,15 +225,16 @@ private fun baseColorScheme(appearance: Appearance, dark: Boolean): ColorScheme 
 
 /**
  * Pure color scheme builder (no Android Context required), testable directly on JVM
- * for all static combinations of [Appearance] and [Accent].
+ * for all static combinations of [Appearance], [amoled], and [Accent].
  */
 internal fun staticLectorColorScheme(
     appearance: Appearance,
     accent: Accent,
+    amoled: Boolean = false,
     systemDark: Boolean = false
 ): ColorScheme {
     val dark = isDarkAppearance(appearance, systemDark)
-    val base = baseColorScheme(appearance, dark)
+    val base = baseColorScheme(dark = dark, amoled = dark && amoled)
     val roles = accentRoles(accent, dark)
     return base.copy(
         primary = roles.primary,
@@ -274,21 +255,20 @@ internal fun staticLectorColorScheme(
 }
 
 internal fun isDarkAppearance(appearance: Appearance, systemDark: Boolean): Boolean =
-    appearance == Appearance.DARK ||
-        appearance == Appearance.AMOLED ||
-        (appearance == Appearance.SYSTEM && systemDark)
+    appearance == Appearance.DARK || (appearance == Appearance.SYSTEM && systemDark)
 
 internal fun lectorColorScheme(
     appearance: Appearance,
     accent: Accent,
+    amoled: Boolean,
     systemDark: Boolean,
     context: Context
 ): ColorScheme {
     val dark = isDarkAppearance(appearance, systemDark)
     if (accent == Accent.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val dynamic = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        if (appearance == Appearance.AMOLED || appearance == Appearance.SEPIA) {
-            val base = baseColorScheme(appearance, dark)
+        if (dark && amoled) {
+            val base = baseColorScheme(dark = true, amoled = true)
             return base.copy(
                 primary = dynamic.primary,
                 onPrimary = dynamic.onPrimary,
@@ -308,5 +288,5 @@ internal fun lectorColorScheme(
         }
         return dynamic
     }
-    return staticLectorColorScheme(appearance, accent, systemDark)
+    return staticLectorColorScheme(appearance, accent, amoled, systemDark)
 }

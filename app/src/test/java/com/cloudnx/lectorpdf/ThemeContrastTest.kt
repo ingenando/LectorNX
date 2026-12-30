@@ -8,6 +8,7 @@ import com.cloudnx.lectorpdf.ui.theme.isDarkAppearance
 import com.cloudnx.lectorpdf.ui.theme.staticLectorColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
@@ -25,13 +26,17 @@ class ThemeContrastTest {
 
     @Test
     fun allStaticSchemesMeetWcagAAContrast() {
-        val appearances = listOf(Appearance.LIGHT, Appearance.DARK, Appearance.AMOLED, Appearance.SEPIA)
+        val configs = listOf(
+            Triple(Appearance.LIGHT, false, "LIGHT"),
+            Triple(Appearance.DARK, false, "DARK"),
+            Triple(Appearance.DARK, true, "DARK+AMOLED")
+        )
         val accents = listOf(Accent.BLUE, Accent.GREEN, Accent.PURPLE, Accent.ORANGE)
         val minRatio = 4.5f
 
-        for (appearance in appearances) {
+        for ((appearance, amoled, tag) in configs) {
             for (accent in accents) {
-                val scheme = staticLectorColorScheme(appearance, accent)
+                val scheme = staticLectorColorScheme(appearance, accent, amoled = amoled)
                 val pairs = listOf(
                     "onPrimary/primary" to (scheme.onPrimary to scheme.primary),
                     "onPrimaryContainer/primaryContainer" to (scheme.onPrimaryContainer to scheme.primaryContainer),
@@ -51,7 +56,7 @@ class ThemeContrastTest {
                 for ((label, colors) in pairs) {
                     val ratio = contrastRatio(colors.first, colors.second)
                     assertTrue(
-                        "$appearance/$accent $label contrast was %.2f (< %.1f)".format(ratio, minRatio),
+                        "$tag/$accent $label contrast was %.2f (< %.1f)".format(ratio, minRatio),
                         ratio >= minRatio
                     )
                 }
@@ -60,26 +65,29 @@ class ThemeContrastTest {
     }
 
     @Test
-    fun amoledUsesPureBlackBackgroundAndSurface() {
-        val scheme = staticLectorColorScheme(Appearance.AMOLED, Accent.BLUE)
-        assertEquals(Color.Black, scheme.background)
-        assertEquals(Color.Black, scheme.surface)
-        assertEquals(Color.Black, scheme.surfaceContainerLowest)
-        assertTrue(isDarkAppearance(Appearance.AMOLED, systemDark = false))
-    }
+    fun amoledOnlyAppliesInDarkMode() {
+        val darkAmoled = staticLectorColorScheme(Appearance.DARK, Accent.BLUE, amoled = true)
+        assertEquals(Color.Black, darkAmoled.background)
+        assertEquals(Color.Black, darkAmoled.surface)
+        assertEquals(Color.Black, darkAmoled.surfaceContainerLowest)
 
-    @Test
-    fun sepiaIsLightAndWarm() {
-        assertFalse(isDarkAppearance(Appearance.SEPIA, systemDark = true))
-        val scheme = staticLectorColorScheme(Appearance.SEPIA, Accent.BLUE)
-        assertTrue(scheme.background.red > scheme.background.green)
-        assertTrue(scheme.background.green > scheme.background.blue)
+        val lightWithAmoledFlag = staticLectorColorScheme(Appearance.LIGHT, Accent.BLUE, amoled = true)
+        assertNotEquals(Color.Black, lightWithAmoledFlag.background)
+        assertTrue(lightWithAmoledFlag.background.luminance() > 0.8f)
+
+        val systemDarkAmoled = staticLectorColorScheme(Appearance.SYSTEM, Accent.BLUE, amoled = true, systemDark = true)
+        assertEquals(Color.Black, systemDarkAmoled.background)
+
+        val systemLightAmoled = staticLectorColorScheme(Appearance.SYSTEM, Accent.BLUE, amoled = true, systemDark = false)
+        assertNotEquals(Color.Black, systemLightAmoled.background)
     }
 
     @Test
     fun systemAppearanceFollowsDeviceDarkFlag() {
         assertFalse(isDarkAppearance(Appearance.SYSTEM, systemDark = false))
         assertTrue(isDarkAppearance(Appearance.SYSTEM, systemDark = true))
+        assertFalse(isDarkAppearance(Appearance.LIGHT, systemDark = true))
+        assertTrue(isDarkAppearance(Appearance.DARK, systemDark = false))
     }
 
     @Test

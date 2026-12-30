@@ -5,12 +5,14 @@ package com.cloudnx.lectorpdf
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,10 +22,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
@@ -33,12 +37,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -51,7 +58,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -61,26 +71,35 @@ import com.cloudnx.lectorpdf.ui.theme.LectorShapes
 import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
-data class PageJump(val page: Int, val anchor: Float = 0f, val token: Long = System.nanoTime())
-data class TextDraft(val page: Int, val position: Offset, val text: String, val color: Int, val size: Float) {
-    fun bounds(dimensions: PageSize): Box {
-        val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = size }
-        val desired = android.text.Layout.getDesiredWidth(text, paint).coerceAtLeast(size * 2f)
-        val width = desired.coerceAtMost(dimensions.width * .92f).coerceAtLeast(1f)
-        val layout = android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, width.toInt().coerceAtLeast(1))
-            .setIncludePad(false).build()
-        val height = layout.height / dimensions.height
-        val w = width / dimensions.width
+private var jumpCounter = 0L
+internal data class PageJump(val page: Int, val anchor: Float = 0f, val token: Long = ++jumpCounter)
+internal data class TextDraft(val page: Int, val position: Offset, val text: String, val color: Int, val size: Float) {
+    fun bounds(pageSize: PageSize): Box {
+        val longest = text.split('\n').maxOfOrNull(String::length)?.coerceAtLeast(1) ?: 1
+        val lines = text.count { it == '\n' } + 1
+        val width = (longest * size * .62f + 10f) / pageSize.width.coerceAtLeast(1f)
+        val height = (lines * size * 1.35f + 6f) / pageSize.height.coerceAtLeast(1f)
+        val w = width.coerceIn(.03f, .98f)
         val h = height.coerceIn(.015f, .98f)
         val left = position.x.coerceIn(0f, 1f - w)
         val top = position.y.coerceIn(0f, 1f - h)
         return Box(left, top, left + w, top + h)
     }
 }
+
 private data class Entry(val page: Int, val position: Offset, val existing: Annotation? = null, val textMode: Boolean = false)
 private data class ExportRequest(val form: Boolean, val flatten: Boolean, val name: String)
+
+private enum class ToolbarGroup(@get:StringRes val labelRes: Int, val icon: ImageVector) {
+    MARK(R.string.reader_group_mark, Icons.Default.BorderColor),
+    WRITE(R.string.reader_group_write, Icons.Default.EditNote),
+    DRAW(R.string.reader_group_draw, Icons.Default.Draw),
+    SIGN(R.string.reader_group_sign, Icons.Default.Gesture)
+}
 
 private enum class ReaderAction(@get:StringRes val labelRes: Int, val icon: ImageVector, val markup: String? = null) {
     HIGHLIGHT(R.string.reader_tool_highlight, Icons.Default.BorderColor, "highlight"),
@@ -88,12 +107,52 @@ private enum class ReaderAction(@get:StringRes val labelRes: Int, val icon: Imag
     STRIKE(R.string.reader_tool_strike, Icons.Default.FormatStrikethrough, "strike"),
     NOTE(R.string.reader_tool_note, Icons.Default.AddComment),
     FREE_TEXT(R.string.reader_tool_free_text, Icons.Default.Title),
-    NIGHT(R.string.reader_tool_night, Icons.Default.DarkMode),
     DRAW(R.string.reader_tool_draw, Icons.Default.Draw),
     ERASE(R.string.reader_tool_erase, Icons.Default.AutoFixOff),
     SIGN(R.string.reader_tool_sign, Icons.Default.Gesture);
 
     val placesAnnotation: Boolean get() = this == NOTE || this == FREE_TEXT
+}
+
+private data class InkStrokePreset(@get:StringRes val labelRes: Int, val width: Float, val dotDp: Int)
+private val inkPresets = listOf(
+    InkStrokePreset(R.string.reader_ink_width_thin, 1.5f, 6),
+    InkStrokePreset(R.string.reader_ink_width_medium, 2.5f, 10),
+    InkStrokePreset(R.string.reader_ink_width_thick, 4.2f, 14)
+)
+
+/**
+ * Pure layout calculation for the contextual floating selection menu.
+ * Places the menu above the selected text by default, flips cleanly below when near the top,
+ * and clamps strictly within viewport margins so it never covers the text or gets clipped.
+ */
+internal fun computeFloatingMenuOffset(
+    selectionRect: Rect,
+    menuSize: IntSize,
+    viewportSize: IntSize,
+    topInsetPx: Float,
+    bottomInsetPx: Float,
+    marginPx: Float
+): IntOffset {
+    val maxX = max(marginPx, viewportSize.width - menuSize.width - marginPx)
+    val centeredX = ((selectionRect.left + selectionRect.right) / 2f) - (menuSize.width / 2f)
+    val x = centeredX.coerceIn(marginPx, maxX)
+
+    val minY = topInsetPx + marginPx
+    val maxY = max(minY, viewportSize.height - bottomInsetPx - menuSize.height - marginPx)
+    val aboveY = selectionRect.top - menuSize.height - marginPx
+    val belowY = selectionRect.bottom + marginPx
+
+    val y = when {
+        aboveY in minY..maxY -> aboveY
+        belowY in minY..maxY -> belowY
+        else -> {
+            val spaceAbove = selectionRect.top - minY
+            val spaceBelow = (viewportSize.height - bottomInsetPx - marginPx) - selectionRect.bottom
+            if (spaceAbove >= spaceBelow) minY else maxY
+        }
+    }
+    return IntOffset(x.roundToInt(), y.roundToInt())
 }
 
 @Composable
@@ -107,6 +166,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     val history by model.annotationHistory.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -116,7 +176,8 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     var zoom by rememberSaveable { mutableFloatStateOf(document.zoom.coerceIn(1f, 4f)) }
     var horizontal by rememberSaveable { mutableFloatStateOf(document.horizontal.coerceIn(0f, 1f)) }
     var bars by rememberSaveable { mutableStateOf(true) }
-    var toolbarVisible by rememberSaveable { mutableStateOf(true) }
+    var activeGroup by rememberSaveable { mutableStateOf<ToolbarGroup?>(null) }
+    var markSubTool by rememberSaveable { mutableStateOf(ReaderAction.HIGHLIGHT) }
     var panel by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<PageJump?>(null) }
@@ -125,11 +186,11 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     var jumpedSearchToken by rememberSaveable { mutableLongStateOf(-1L) }
     var confirmLeave by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<ReaderAction?>(null) }
-    var colorPicker by rememberSaveable { mutableStateOf<ReaderAction?>(null) }
     var markupColor by rememberSaveable { mutableStateOf<Int?>(null) }
-    var previousReading by rememberSaveable { mutableStateOf(Reading.DAY) }
     var selection by remember { mutableStateOf(emptyList<Selection>()) }
-    var selectionMenu by remember { mutableStateOf(false) }
+    var selectionRect by remember { mutableStateOf<Rect?>(null) }
+    var selectionMoreOpen by remember { mutableStateOf(false) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var signature by remember { mutableStateOf<List<List<Offset>>?>(null) }
     var entry by remember { mutableStateOf<Entry?>(null) }
     var draft by remember { mutableStateOf<TextDraft?>(null) }
@@ -145,9 +206,17 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     }
     val linkHistory = remember { mutableStateListOf<Progress>() }
 
+    fun markColorFor(action: ReaderAction): MarkColor = when (action) {
+        ReaderAction.UNDERLINE -> prefs.underline
+        ReaderAction.STRIKE -> prefs.strike
+        else -> prefs.highlight
+    }
+
     fun go(index: Int, anchor: Float = 0f) {
         target = PageJump(index.coerceIn(0, total - 1), anchor.coerceIn(0f, .999f))
         selection = emptyList()
+        selectionRect = null
+        selectionMoreOpen = false
     }
     fun follow(location: PdfLocation) {
         val left = location.horizontal
@@ -169,7 +238,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             }
             is PdfTarget.Web -> {
                 try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, link.url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
                 } catch (_: ActivityNotFoundException) {
                     model.notice(resources.getString(R.string.notice_no_browser))
                 } catch (_: SecurityException) {
@@ -200,20 +269,32 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         panel = null
         creator.launch(request.name)
     }
-    fun clearSelection() {
+    fun clearSelectionOnly() {
         selection = emptyList()
-        selectionMenu = false
+        selectionRect = null
+        selectionMoreOpen = false
+    }
+    fun finishGroup() {
+        activeGroup = null
+        tool = null
+        markupColor = null
+        signature = null
+    }
+    fun clearSelection() {
+        clearSelectionOnly()
         signature = null
         tool = null
         markupColor = null
     }
     fun mark(kind: String, color: Int) {
         for (selected in selection) model.annotate(selected.page, kind, selected.rectangles(), color)
-        clearSelection()
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        clearSelectionOnly()
     }
     fun markOrArm(action: ReaderAction, color: Int) {
         if (!session.info.rights.annotate) { model.notice(resources.getString(R.string.notice_pdf_restricts_annotations)); return }
         val kind = action.markup ?: return
+        markSubTool = action
         if (selection.isNotEmpty()) mark(kind, color)
         else {
             tool = action
@@ -223,18 +304,17 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     }
     fun selectDocument() {
         clearSelection()
-        colorPicker = null
         model.selectAll {
             selection = it
             bars = true
-            toolbarVisible = true
         }
     }
     fun selectionText() = selection.joinToString("\n\n", transform = Selection::text)
     fun copySelection() {
         try {
             clipboard.setText(AnnotatedString(selectionText()))
-            clearSelection()
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            clearSelectionOnly()
             model.notice(resources.getString(R.string.notice_text_copied))
         } catch (_: RuntimeException) {
             model.notice(resources.getString(R.string.notice_copy_too_large))
@@ -242,7 +322,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     }
     fun findSelection() {
         val query = selectionText().trim().take(240).trim()
-        clearSelection()
+        clearSelectionOnly()
         searching = true
         model.search(query)
     }
@@ -251,6 +331,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         try {
             val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
             context.startActivity(Intent.createChooser(intent, resources.getString(R.string.share_text_title)))
+            clearSelectionOnly()
         } catch (_: ActivityNotFoundException) {
             model.notice(resources.getString(R.string.notice_no_share_app))
         } catch (_: RuntimeException) {
@@ -262,12 +343,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         val selected = selection.firstOrNull { it.page == page } ?: selection.firstOrNull()
         if (action == ReaderAction.NOTE && selected != null) {
             entry = Entry(selected.page, Offset(selected.bounds.left, selected.bounds.top))
-            clearSelection()
+            clearSelectionOnly()
         } else {
             val active = tool == action
-            clearSelection()
+            clearSelectionOnly()
+            tool = if (active) null else action
             if (!active) {
-                tool = action
                 model.notice(
                     resources.getString(
                         if (action == ReaderAction.NOTE) R.string.notice_tap_page_note else R.string.notice_tap_page_text
@@ -279,12 +360,16 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
     fun toggleSearch() {
         searching = !searching
         if (!searching) model.search("")
+        else bars = true
     }
-    fun toggleNight() {
-        val current = prefs.reading
-        val next = if (current == Reading.NIGHT) previousReading else Reading.NIGHT
-        if (current != Reading.NIGHT) previousReading = current
-        model.update { it.copy(reading = next) }
+
+    val showBars = bars || searching || draft != null || activeGroup != null
+
+    LaunchedEffect(showBars, prefs.fullscreen) {
+        model.setReaderImmersive(!showBars || prefs.fullscreen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { model.setReaderImmersive(false) }
     }
 
     LaunchedEffect(document.uri) {
@@ -293,9 +378,21 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             model.progress(it)
         }
     }
-    DisposableEffect(document.uri, lifecycle) {
+    LaunchedEffect(search.token, search.results.size) {
+        if (search.results.isEmpty()) {
+            hit = 0
+        } else if (jumpedSearchToken != search.token) {
+            jumpedSearchToken = search.token
+            hit = 0
+            val first = search.results.first()
+            go(first.page, (first.bounds.top - .08f).coerceAtLeast(0f))
+        } else if (hit > search.results.lastIndex) {
+            hit = search.results.lastIndex
+        }
+    }
+    DisposableEffect(lifecycle, document.uri) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
+            if (event == Lifecycle.Event.ON_STOP) {
                 model.progress(currentProgress)
                 model.flushFormDraft()
             }
@@ -307,301 +404,286 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             model.flushFormDraft()
         }
     }
-    LaunchedEffect(search.token, search.results) {
-        if (search.results.isEmpty()) {
-            hit = 0
-        } else if (searching && jumpedSearchToken != search.token) {
-            jumpedSearchToken = search.token
-            hit = 0
-            val first = search.results.first()
-            go(first.page, (first.bounds.top - .08f).coerceAtLeast(0f))
-        } else if (hit > search.results.lastIndex) {
-            hit = search.results.lastIndex
-        }
-    }
-    BackHandler(busy == null) {
+
+    BackHandler(enabled = busy == null) {
         when {
-            confirmLeave -> confirmLeave = false
+            menu -> menu = false
             panel != null -> panel = null
-            entry != null -> entry = null
-            colorPicker != null -> colorPicker = null
+            searching -> toggleSearch()
             draft != null -> draft = null
-            selection.isNotEmpty() || tool != null -> clearSelection()
-            searching -> { searching = false; model.search("") }
-            linkHistory.isNotEmpty() -> returnFromLink()
+            selection.isNotEmpty() -> clearSelectionOnly()
+            activeGroup != null -> finishGroup()
+            tool != null -> clearSelection()
             else -> leave()
         }
     }
 
-    val showBars = bars || searching || selection.isNotEmpty() || draft != null || tool != null
     val byPage = remember(data.annotations) { data.annotations.groupBy(Annotation::page) }
-    val hitsByPage = remember(search.results) { search.results.groupBy(Selection::page) }
-    val selectedHit = search.results.getOrNull(hit)
-    val selectedPages = remember(selection) { selection.associateBy(Selection::page) }
+    val searchByPage = remember(search.results) { search.results.groupBy(Selection::page) }
+    val selectedByPage = remember(selection) { selection.associateBy(Selection::page) }
+    val activeHit = search.results.getOrNull(hit)
 
-    Box(Modifier.fillMaxSize().imePadding()) {
-        Box(Modifier.fillMaxSize()) {
-            PageViewport(
-                model = model, session = session, single = prefs.single, columns = columns, restore = latestProgress,
-                reading = prefs.reading, zoom = zoom, horizontal = horizontal,
-                target = target, notes = byPage, search = hitsByPage, activeHit = selectedHit, selection = selectedPages,
-                firstSelectedPage = selection.firstOrNull()?.page, lastSelectedPage = selection.lastOrNull()?.page, draft = draft,
-                canSelect = session.info.rights.copy && tool?.placesAnnotation != true && draft == null,
-                inkMode = when (tool) {
-                    ReaderAction.DRAW -> InkMode.DRAW
-                    ReaderAction.ERASE -> InkMode.ERASE
-                    else -> null
-                },
-                onStroke = { index, mode, points ->
-                    if (mode == InkMode.DRAW) model.addStroke(index, "ink", listOf(points))
-                    else model.eraseAt(index, points)
-                },
-                onProgress = { progress -> latestProgress = progress; page = progress.page },
-                onJumpConsumed = { token -> if (target?.token == token) target = null },
-                onTransform = { amount, dx, focalX ->
-                    val next = (zoom * amount).coerceIn(1f, 4f)
-                    val offset = horizontal * (zoom - 1f)
-                    val newOffset = (offset + focalX) * (next / zoom) - focalX + dx
-                    horizontal = if (next <= 1.001f) .5f else (newOffset / (next - 1f)).coerceIn(0f, 1f)
-                    zoom = next
-                },
-                onDouble = { focal ->
-                    toolbarVisible = true
-                    val wasZoomed = zoom > 1.05f
-                    zoom = if (wasZoomed) 1f else 2f
-                    horizontal = if (wasZoomed) .5f else focal.x.coerceIn(0f, 1f)
-                },
-                onSelect = {
-                    if (it != null && selection.isEmpty()) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    selection = listOfNotNull(it)
-                    if (it != null) { bars = true; toolbarVisible = true }
-                },
-                onSelectionFinished = { selected ->
-                    selection = listOfNotNull(selected)
-                    if (selected != null) {
-                        bars = true
-                        toolbarVisible = true
-                        val kind = tool?.markup
-                        val color = markupColor
-                        if (kind != null && color != null) mark(kind, color)
-                    }
-                },
-                onAdjustSelection = { changed ->
-                    selectionMenu = false
-                    selection = selection.map { if (it.page == changed.page) changed else it }
-                },
-                onReveal = { toolbarVisible = true; bars = true },
-                onScrollDirection = { towardsStart -> toolbarVisible = towardsStart; bars = towardsStart },
-                onMoveText = { at -> draft = draft?.copy(position = at) },
-                onAccessibleLink = ::openLink,
-                onTap = { index, point ->
-                    val wasHidden = !toolbarVisible
-                    toolbarVisible = true
-                    val note = byPage[index]?.lastOrNull { annotation ->
-                        annotation.kind in setOf("note", "text") && annotation.boxes().any { it.distance(point.x, point.y) < .015f }
-                    }
-                    val link = session.info.links[index]?.firstOrNull { candidate ->
-                        candidate.areas.any { it.distance(point.x, point.y) == 0f }
-                    }
-                    when {
-                        draft != null -> draft = draft?.copy(page = index, position = point)
-                        tool?.placesAnnotation == true -> {
-                            entry = Entry(index, point, textMode = tool == ReaderAction.FREE_TEXT)
-                            tool = null
-                        }
-                        colorPicker != null -> Unit
-                        tool == ReaderAction.ERASE -> model.eraseAt(index, listOf(point))
-                        tool == ReaderAction.DRAW -> Unit
-                        tool == ReaderAction.SIGN -> {
-                            signature?.let { model.addStroke(index, "signature", placeSignature(it, point, session.info.sizes[index])) }
-                            clearSelection()
-                        }
-                        note != null -> entry = Entry(index, point, existing = note, textMode = note.kind == "text")
-                        link != null -> openLink(link.target)
-                        selection.isNotEmpty() -> selection = emptyList()
-                        else -> bars = wasHidden || !bars
-                    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportSize = it }
+    ) {
+        PageViewport(
+            model = model,
+            session = session,
+            single = prefs.single,
+            columns = columns,
+            restore = Progress(document.uri, document.page, document.scroll, document.zoom, document.horizontal),
+            reading = prefs.reading,
+            zoom = zoom,
+            horizontal = horizontal,
+            target = target,
+            notes = byPage,
+            search = searchByPage,
+            activeHit = activeHit,
+            selection = selectedByPage,
+            firstSelectedPage = selection.firstOrNull()?.page,
+            lastSelectedPage = selection.lastOrNull()?.page,
+            draft = draft,
+            canSelect = session.info.rights.copy && draft == null,
+            inkMode = when (tool) {
+                ReaderAction.DRAW -> InkMode.DRAW
+                ReaderAction.ERASE -> InkMode.ERASE
+                else -> null
+            },
+            inkColor = prefs.ink.argb,
+            inkWidth = prefs.inkWidth,
+            onStroke = { index, mode, points ->
+                if (mode == InkMode.DRAW) model.addStroke(index, "ink", listOf(points), prefs.ink.argb, prefs.inkWidth)
+                else model.eraseAt(index, points)
+            },
+            onProgress = { progress -> latestProgress = progress; page = progress.page },
+            onJumpConsumed = { token -> if (target?.token == token) target = null },
+            onTransform = { amount, dx, focalX ->
+                val next = (zoom * amount).coerceIn(1f, 4f)
+                val offset = horizontal * (zoom - 1f)
+                val newOffset = (offset + focalX) * (next / zoom) - focalX + dx
+                horizontal = if (next <= 1.001f) .5f else (newOffset / (next - 1f)).coerceIn(0f, 1f)
+                zoom = next
+            },
+            onDouble = { focal ->
+                val wasZoomed = zoom > 1.05f
+                zoom = if (wasZoomed) 1f else 2f
+                horizontal = if (wasZoomed) .5f else focal.x.coerceIn(0f, 1f)
+            },
+            onSelect = {
+                if (it != null && selection.isEmpty()) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                selection = listOfNotNull(it)
+                if (it == null) selectionRect = null
+            },
+            onSelectionFinished = { selected ->
+                selection = listOfNotNull(selected)
+                if (selected != null) {
+                    val kind = tool?.markup
+                    val color = markupColor
+                    if (kind != null && color != null) mark(kind, color)
+                } else {
+                    selectionRect = null
                 }
-            )
-            if (linkHistory.isNotEmpty()) {
-                FilledTonalIconButton(
-                    onClick = ::returnFromLink,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = LectorSpacing.md, bottom = LectorSpacing.navClearance)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_return_link_cd))
+            },
+            onAdjustSelection = { changed ->
+                selectionMoreOpen = false
+                selection = selection.map { if (it.page == changed.page) changed else it }
+            },
+            onSelectionBounds = { rect ->
+                if (selection.isNotEmpty()) selectionRect = rect
+            },
+            onReveal = { bars = true },
+            onScrollDirection = { towardsStart ->
+                if (activeGroup == null && draft == null && selection.isEmpty() && !searching) {
+                    bars = towardsStart
+                }
+            },
+            onMoveText = { at -> draft = draft?.copy(position = at) },
+            onAccessibleLink = ::openLink,
+            onTap = { index, point ->
+                val note = byPage[index]?.lastOrNull { annotation ->
+                    annotation.kind in setOf("note", "text") && annotation.boxes().any { it.distance(point.x, point.y) < .015f }
+                }
+                val link = session.info.links[index]?.firstOrNull { candidate ->
+                    candidate.areas.any { it.distance(point.x, point.y) == 0f }
+                }
+                when {
+                    draft != null -> draft = draft?.copy(page = index, position = point)
+                    tool?.placesAnnotation == true -> {
+                        entry = Entry(index, point, textMode = tool == ReaderAction.FREE_TEXT)
+                        tool = null
+                    }
+                    tool == ReaderAction.ERASE -> model.eraseAt(index, listOf(point))
+                    tool == ReaderAction.DRAW -> Unit
+                    tool == ReaderAction.SIGN -> {
+                        signature?.let {
+                            model.addStroke(index, "signature", placeSignature(it, point, session.info.sizes[index]))
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        tool = null
+                    }
+                    note != null -> entry = Entry(index, point, existing = note, textMode = note.kind == "text")
+                    link != null -> openLink(link.target)
+                    selection.isNotEmpty() -> clearSelectionOnly()
+                    else -> bars = !bars
                 }
             }
-            if (prefs.indicator && !showBars) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(LectorSpacing.md),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .93f)
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_page_indicator_compact, page + 1, total),
-                        modifier = Modifier.padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.xs),
-                        style = MaterialTheme.typography.labelMediumEmphasized
-                    )
-                }
+        )
+
+        if (linkHistory.isNotEmpty()) {
+            FilledTonalIconButton(
+                onClick = ::returnFromLink,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = LectorSpacing.md, bottom = LectorSpacing.navClearance)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_return_link_cd))
             }
         }
 
-        if (showBars) {
+        if (prefs.indicator && !showBars) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(LectorSpacing.md),
+                shape = LectorShapes.Pill,
+                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .93f),
+                tonalElevation = 2.dp
+            ) {
+                Text(
+                    text = stringResource(R.string.reader_page_indicator_compact, page + 1, total),
+                    modifier = Modifier.padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.xs),
+                    style = MaterialTheme.typography.labelMediumEmphasized
+                )
+            }
+        }
+
+        // Top floating bar: Back, Document name, Current page pill, Search, Menu
+        AnimatedVisibility(
+            visible = showBars,
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+            enter = LectorMotion.toolbarEnter(),
+            exit = LectorMotion.toolbarExit()
+        ) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.md)
+                    .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.sm)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), MaterialTheme.shapes.largeIncreased)
-                        .padding(horizontal = LectorSpacing.sm, vertical = LectorSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .95f),
+                    shadowElevation = 4.dp
                 ) {
-                    IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_back_cd)) }
-                    Column(Modifier.weight(1f).padding(end = LectorSpacing.xs)) {
-                        Text(
-                            text = document.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMediumEmphasized
-                        )
-                        if (prefs.indicator) {
-                            Text(
-                                text = if (columns == 2 && page + 1 < total) {
-                                    stringResource(R.string.common_pages_range_of_total, page + 1, page + 2, total)
-                                } else {
-                                    stringResource(R.string.common_page_of_total, page + 1, total)
-                                },
-                                modifier = Modifier.clickable { panel = "jump" }.padding(vertical = LectorSpacing.xs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    IconButton(onClick = { panel = "share" }) { Icon(Icons.Default.Share, stringResource(R.string.reader_share_cd)) }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.reader_more_cd)) }
-                }
-                if (menu) ReaderList(stringResource(R.string.reader_menu_title), { menu = false }) {
-                    item { SectionLabel(stringResource(R.string.reader_section_read), Modifier.padding(start = LectorSpacing.xxl, top = LectorSpacing.sm, bottom = LectorSpacing.xs)) }
-                    item {
-                        ActionRow(Icons.Default.Search, stringResource(R.string.reader_action_search), stringResource(R.string.reader_action_search_detail)) {
-                            menu = false; if (!searching) toggleSearch()
-                        }
-                    }
-                    item {
-                        ActionRow(Icons.Default.Bookmarks, stringResource(R.string.reader_action_bookmarks), stringResource(R.string.reader_action_bookmarks_detail)) {
-                            menu = false; panel = "bookmarks"
-                        }
-                    }
-                    item {
-                        ActionRow(Icons.AutoMirrored.Filled.List, stringResource(R.string.reader_action_index), stringResource(R.string.reader_action_index_detail)) {
-                            menu = false; panel = "outline"
-                        }
-                    }
-                    item {
-                        ActionRow(Icons.Default.Numbers, stringResource(R.string.reader_action_jump), stringResource(R.string.common_page_of_total, page + 1, total)) {
-                            menu = false; panel = "jump"
-                        }
-                    }
-                    item { SectionLabel(stringResource(R.string.reader_section_annotate), Modifier.padding(start = LectorSpacing.xxl, top = LectorSpacing.md, bottom = LectorSpacing.xs)) }
-                    item {
-                        ActionRow(Icons.AutoMirrored.Filled.StickyNote2, stringResource(R.string.reader_action_notes), stringResource(R.string.reader_action_notes_detail)) {
-                            menu = false; panel = "notes"
-                        }
-                    }
-                    if (history.canUndo) item {
-                        ActionRow(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.reader_action_undo)) { menu = false; model.undoAnnotation() }
-                    }
-                    if (history.canRedo) item {
-                        ActionRow(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.reader_action_redo)) { menu = false; model.redoAnnotation() }
-                    }
-                    if (session.info.rights.fill && session.info.fields.isNotEmpty()) item {
-                        ActionRow(Icons.Default.EditNote, stringResource(R.string.reader_action_form), stringResource(R.string.reader_action_form_detail)) {
-                            menu = false; panel = "form"
-                        }
-                    }
-                    item { SectionLabel(stringResource(R.string.reader_section_document), Modifier.padding(start = LectorSpacing.xxl, top = LectorSpacing.md, bottom = LectorSpacing.xs)) }
-                    item {
-                        ActionRow(Icons.Default.SaveAlt, stringResource(R.string.reader_action_export_annotated), stringResource(R.string.reader_action_export_annotated_detail)) {
-                            menu = false; panel = "annotatedExport"
-                        }
-                    }
-                    if (session.info.rights.print) item {
-                        ActionRow(Icons.Default.Print, stringResource(R.string.reader_action_print)) {
-                            menu = false; model.printReader { printPdf(context, model, it) }
-                        }
-                    }
-                    item {
-                        ActionRow(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.reader_action_open_with), stringResource(R.string.reader_action_open_with_detail)) {
-                            menu = false; model.sharePdf(document) { openPdfWith(context, model, it) }
-                        }
-                    }
-                    item {
-                        ActionRow(Icons.Default.Tune, stringResource(R.string.reader_action_controls), stringResource(R.string.reader_action_controls_detail)) {
-                            menu = false; panel = "controls"
-                        }
-                    }
-                }
-                if (searching) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = LectorSpacing.sm)
-                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f), MaterialTheme.shapes.large)
-                            .padding(start = LectorSpacing.md, end = LectorSpacing.xs, top = LectorSpacing.xs, bottom = LectorSpacing.xs),
+                            .padding(horizontal = LectorSpacing.xs, vertical = LectorSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = search.query,
-                            onValueChange = model::search,
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = { Text(stringResource(R.string.reader_search_placeholder)) },
-                            shape = MaterialTheme.shapes.medium
-                        )
-                        if (search.running) {
-                            CircularProgressIndicator(Modifier.padding(start = LectorSpacing.sm, end = LectorSpacing.xs).size(20.dp), strokeWidth = 2.dp)
+                        IconButton(onClick = ::leave) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_back_cd))
                         }
-                        if (search.results.isNotEmpty() || !search.running) {
-                            val safeHit = if (search.results.isEmpty()) 0 else hit.coerceIn(0, search.results.lastIndex)
-                            val counterText = if (search.results.isEmpty()) stringResource(R.string.reader_search_zero)
-                            else stringResource(R.string.reader_search_counter, safeHit + 1, search.results.size)
-                            val counterState = if (search.results.isEmpty()) stringResource(R.string.reader_search_no_matches)
-                            else stringResource(R.string.reader_search_match_state, safeHit + 1, search.results.size)
+                        Column(Modifier.weight(1f).padding(end = LectorSpacing.xs)) {
                             Text(
-                                text = counterText,
-                                modifier = Modifier.padding(start = LectorSpacing.sm).semantics {
-                                    liveRegion = LiveRegionMode.Polite
-                                    stateDescription = counterState
-                                },
-                                style = MaterialTheme.typography.labelSmallEmphasized
+                                text = document.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMediumEmphasized
                             )
-                        }
-                        if (search.running) {
-                            IconButton(onClick = model::cancelSearch) {
-                                Icon(Icons.Default.StopCircle, stringResource(R.string.reader_search_cancel_cd))
+                            if (prefs.indicator) {
+                                Text(
+                                    text = if (columns == 2 && page + 1 < total) {
+                                        stringResource(R.string.common_pages_range_of_total, page + 1, page + 2, total)
+                                    } else {
+                                        stringResource(R.string.common_page_of_total, page + 1, total)
+                                    },
+                                    modifier = Modifier.clickable { panel = "jump" }.padding(vertical = LectorSpacing.xs),
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
-                        IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) {
-                            Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.reader_search_prev_cd))
-                        }
-                        IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) {
-                            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.reader_search_next_cd))
-                        }
                         IconButton(onClick = ::toggleSearch) {
-                            Icon(Icons.Default.Close, stringResource(R.string.reader_search_close_cd))
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = stringResource(R.string.reader_action_search),
+                                tint = if (searching) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Default.MoreVert, stringResource(R.string.reader_more_cd))
                         }
                     }
                 }
+
+                if (searching) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(top = LectorSpacing.sm),
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f),
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = LectorSpacing.md, end = LectorSpacing.xs, top = LectorSpacing.xs, bottom = LectorSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = search.query,
+                                onValueChange = model::search,
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                placeholder = { Text(stringResource(R.string.reader_search_placeholder)) },
+                                shape = MaterialTheme.shapes.medium
+                            )
+                            if (search.running) {
+                                LectorLoadingIndicator(Modifier.padding(start = LectorSpacing.sm, end = LectorSpacing.xs).size(24.dp))
+                            }
+                            if (search.results.isNotEmpty() || !search.running) {
+                                val safeHit = if (search.results.isEmpty()) 0 else hit.coerceIn(0, search.results.lastIndex)
+                                val counterText = if (search.results.isEmpty()) stringResource(R.string.reader_search_zero)
+                                else stringResource(R.string.reader_search_counter, safeHit + 1, search.results.size)
+                                val counterState = if (search.results.isEmpty()) stringResource(R.string.reader_search_no_matches)
+                                else stringResource(R.string.reader_search_match_state, safeHit + 1, search.results.size)
+                                Text(
+                                    text = counterText,
+                                    modifier = Modifier.padding(start = LectorSpacing.sm).semantics {
+                                        liveRegion = LiveRegionMode.Polite
+                                        stateDescription = counterState
+                                    },
+                                    style = MaterialTheme.typography.labelSmallEmphasized
+                                )
+                            }
+                            if (search.running) {
+                                IconButton(onClick = model::cancelSearch) {
+                                    Icon(Icons.Default.StopCircle, stringResource(R.string.reader_search_cancel_cd))
+                                }
+                            }
+                            IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) {
+                                Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.reader_search_prev_cd))
+                            }
+                            IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) {
+                                Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.reader_search_next_cd))
+                            }
+                            IconButton(onClick = ::toggleSearch) {
+                                Icon(Icons.Default.Close, stringResource(R.string.reader_search_close_cd))
+                            }
+                        }
+                    }
+                }
+
                 if (session.info.rights.fill && session.info.fields.isNotEmpty() && !searching) {
                     Surface(
                         modifier = Modifier.padding(top = LectorSpacing.sm),
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .94f)
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .95f)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = LectorSpacing.md, end = LectorSpacing.sm),
@@ -620,63 +702,139 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             }
         }
 
+        // Contextual floating selection menu right beside selected text
+        val anchorRect = selectionRect
+        if (selection.isNotEmpty() && draft == null && viewportSize.width > 0 && viewportSize.height > 0) {
+            val fallbackRect = Rect(
+                left = viewportSize.width * 0.25f,
+                top = viewportSize.height * 0.35f,
+                right = viewportSize.width * 0.75f,
+                bottom = viewportSize.height * 0.45f
+            )
+            val effectiveRect = anchorRect ?: fallbackRect
+            var menuSize by remember { mutableStateOf(IntSize(with(density) { 296.dp.roundToPx() }, with(density) { 56.dp.roundToPx() })) }
+            val topSafePx = with(density) {
+                WindowInsets.statusBars.getTop(this).toFloat() + if (showBars) 84.dp.toPx() else 8.dp.toPx()
+            }
+            val bottomSafePx = with(density) {
+                WindowInsets.navigationBars.getBottom(this).toFloat() + 20.dp.toPx()
+            }
+            val marginPx = with(density) { 12.dp.toPx() }
+            val offset = computeFloatingMenuOffset(
+                selectionRect = effectiveRect,
+                menuSize = menuSize,
+                viewportSize = viewportSize,
+                topInsetPx = topSafePx,
+                bottomInsetPx = bottomSafePx,
+                marginPx = marginPx
+            )
+            FloatingSelectionMenu(
+                modifier = Modifier
+                    .offset { offset }
+                    .onSizeChanged { menuSize = it },
+                moreExpanded = selectionMoreOpen,
+                onToggleMore = { selectionMoreOpen = it },
+                onCopy = ::copySelection,
+                onHighlight = { mark("highlight", prefs.highlight.argb) },
+                onUnderline = { mark("underline", prefs.underline.argb) },
+                onStrike = { selectionMoreOpen = false; mark("strike", prefs.strike.argb) },
+                onNote = { selectionMoreOpen = false; placeNoteOrText(ReaderAction.NOTE) },
+                onSearch = { selectionMoreOpen = false; findSelection() },
+                onShare = { selectionMoreOpen = false; shareSelection() },
+                onSelectAll = { selectionMoreOpen = false; selectDocument() },
+                onClear = { clearSelectionOnly() }
+            )
+        }
+
+        // Bottom M3E HorizontalFloatingToolbar (4 groups -> morphs into group controls + Done)
         val editing = draft
-        val palette = colorPicker
         AnimatedVisibility(
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
-            visible = toolbarVisible || palette != null || editing != null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.md),
+            visible = (showBars || editing != null) && selection.isEmpty(),
             enter = LectorMotion.toolbarEnter(),
             exit = LectorMotion.toolbarExit()
         ) {
-            ReaderBar {
-                if (selection.isNotEmpty() && palette == null && editing == null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = LectorSpacing.sm, vertical = LectorSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+            ) {
+                if (editing == null && activeGroup == null && total > 1) {
+                    Surface(
+                        shape = LectorShapes.Pill,
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f),
+                        shadowElevation = 2.dp
                     ) {
-                        SelectionAction(Icons.Default.ContentCopy, stringResource(R.string.reader_selection_copy)) { copySelection() }
-                        SelectionAction(Icons.Default.Highlight, stringResource(R.string.reader_tool_highlight)) { mark("highlight", prefs.highlight.argb) }
-                        SelectionAction(Icons.Default.FormatUnderlined, stringResource(R.string.reader_tool_underline)) { mark("underline", prefs.underline.argb) }
-                        SelectionAction(Icons.Default.StrikethroughS, stringResource(R.string.reader_tool_strike)) { mark("strike", prefs.underline.argb) }
-                        SelectionAction(Icons.AutoMirrored.Filled.Comment, stringResource(R.string.reader_tool_note)) { placeNoteOrText(ReaderAction.NOTE) }
-                        SelectionAction(Icons.Default.SelectAll, stringResource(R.string.reader_selection_all)) { selectDocument() }
-                        SelectionAction(Icons.Default.Search, stringResource(R.string.reader_action_search)) { findSelection() }
-                        SelectionAction(Icons.Default.Share, stringResource(R.string.common_share)) { shareSelection() }
-                    }
-                }
-                if (selection.isEmpty() && palette == null && editing == null && total > 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.xl),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("${page + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Slider(
-                            value = page.toFloat(),
-                            onValueChange = { go(it.roundToInt()) },
-                            valueRange = 0f..(total - 1).toFloat(),
-                            modifier = Modifier.weight(1f).padding(horizontal = LectorSpacing.md),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = 420.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("${page + 1}", style = MaterialTheme.typography.labelSmallEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Slider(
+                                value = page.toFloat(),
+                                onValueChange = { go(it.roundToInt()) },
+                                valueRange = 0f..(total - 1).toFloat(),
+                                modifier = Modifier.weight(1f).padding(horizontal = LectorSpacing.md)
                             )
-                        )
-                        Text("$total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
-                when {
-                    editing != null -> Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically
+
+                // Visible Undo / Redo pill while annotating
+                if (activeGroup != null && (history.canUndo || history.canRedo)) {
+                    Surface(
+                        shape = LectorShapes.Pill,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = LectorSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    model.undoAnnotation()
+                                },
+                                enabled = history.canUndo
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.reader_action_undo))
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    model.redoAnnotation()
+                                },
+                                enabled = history.canRedo
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.reader_action_redo))
+                            }
+                        }
+                    }
+                }
+
+                if (editing != null) {
+                    HorizontalFloatingToolbar(
+                        expanded = true,
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
                     ) {
                         IconButton(onClick = { draft = null }) {
                             Icon(Icons.Default.Close, stringResource(R.string.reader_free_text_cancel_cd))
                         }
-                        Text(stringResource(R.string.reader_free_text_hint), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        IconButton(onClick = {
+                        Text(
+                            text = stringResource(R.string.reader_free_text_hint),
+                            modifier = Modifier.padding(horizontal = LectorSpacing.sm),
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        FilledIconButton(onClick = {
                             model.annotate(
                                 editing.page,
                                 "text",
@@ -685,45 +843,360 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                                 editing.text,
                                 editing.size
                             )
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             draft = null
-                            toolbarVisible = true
-                        }) { Icon(Icons.Default.Check, stringResource(R.string.reader_free_text_place_cd)) }
+                        }) {
+                            Icon(Icons.Default.Check, stringResource(R.string.reader_free_text_place_cd))
+                        }
                     }
-                    palette != null -> ReaderColors(
-                        palette,
-                        if (palette == ReaderAction.UNDERLINE) prefs.underline else prefs.highlight,
-                        close = { colorPicker = null; toolbarVisible = true }
-                    ) { color ->
-                        colorPicker = null
-                        toolbarVisible = true
-                        markOrArm(palette, color.argb)
-                    }
-                    selection.isNotEmpty() -> Spacer(Modifier.height(LectorSpacing.xs))
-                    else -> ReaderTools(tool, prefs.reading == Reading.NIGHT) { action ->
-                        when (action) {
-                            ReaderAction.HIGHLIGHT, ReaderAction.UNDERLINE -> {
-                                tool = null
-                                markupColor = null
-                                colorPicker = action
+                } else {
+                    val enterTransition = LectorMotion.toolbarEnter()
+                    val exitTransition = LectorMotion.toolbarExit()
+                    AnimatedContent(
+                        targetState = activeGroup,
+                        transitionSpec = { enterTransition togetherWith exitTransition },
+                        label = "reader_floating_toolbar"
+                    ) { group ->
+                        if (group == null) {
+                            HorizontalFloatingToolbar(
+                                expanded = true,
+                                colors = FloatingToolbarDefaults.standardFloatingToolbarColors()
+                            ) {
+                                for (item in ToolbarGroup.entries) {
+                                    ToolbarGroupButton(
+                                        icon = item.icon,
+                                        label = stringResource(item.labelRes),
+                                        onClick = {
+                                            if (!session.info.rights.annotate) {
+                                                model.notice(resources.getString(R.string.notice_pdf_restricts_annotations))
+                                                return@ToolbarGroupButton
+                                            }
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            activeGroup = item
+                                            when (item) {
+                                                ToolbarGroup.MARK -> {
+                                                    val color = markColorFor(markSubTool)
+                                                    tool = markSubTool
+                                                    markupColor = color.argb
+                                                }
+                                                ToolbarGroup.WRITE -> {
+                                                    tool = null
+                                                }
+                                                ToolbarGroup.DRAW -> {
+                                                    tool = ReaderAction.DRAW
+                                                }
+                                                ToolbarGroup.SIGN -> {
+                                                    if (signature == null) {
+                                                        panel = "signature"
+                                                    } else {
+                                                        tool = ReaderAction.SIGN
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
                             }
-                            ReaderAction.STRIKE -> if (tool == action && selection.isEmpty()) clearSelection()
-                            else markOrArm(action, prefs.underline.argb)
-                            ReaderAction.NOTE, ReaderAction.FREE_TEXT -> placeNoteOrText(action)
-                            ReaderAction.NIGHT -> toggleNight()
-                            ReaderAction.SIGN -> {
-                                val wasPlacing = tool == ReaderAction.SIGN
-                                clearSelection()
-                                if (!wasPlacing && session.info.rights.annotate) panel = "signature"
-                                else if (!session.info.rights.annotate) model.notice(resources.getString(R.string.notice_pdf_restricts_annotations))
-                            }
-                            ReaderAction.DRAW, ReaderAction.ERASE -> {
-                                if (session.info.rights.annotate) {
-                                    val next = action.takeUnless { tool == it }
-                                    clearSelection()
-                                    tool = next
-                                } else model.notice(resources.getString(R.string.notice_pdf_restricts_annotations))
+                        } else {
+                            HorizontalFloatingToolbar(
+                                expanded = true,
+                                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+                            ) {
+                                when (group) {
+                                    ToolbarGroup.MARK -> {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
+                                        ) {
+                                            for (sub in listOf(ReaderAction.HIGHLIGHT, ReaderAction.UNDERLINE, ReaderAction.STRIKE)) {
+                                                val selected = markSubTool == sub
+                                                IconToggleButton(
+                                                    checked = selected,
+                                                    onCheckedChange = {
+                                                        markSubTool = sub
+                                                        markOrArm(sub, markColorFor(sub).argb)
+                                                    }
+                                                ) {
+                                                    Icon(sub.icon, stringResource(sub.labelRes))
+                                                }
+                                            }
+                                            val activeColor = markColorFor(markSubTool)
+                                            for (color in MarkColor.entries) {
+                                                ColorDotButton(
+                                                    argb = color.argb,
+                                                    selected = color == activeColor,
+                                                    contentDescription = stringResource(
+                                                        R.string.reader_color_pick_cd,
+                                                        stringResource(markSubTool.labelRes),
+                                                        stringResource(color.labelRes).lowercase()
+                                                    ),
+                                                    onClick = {
+                                                        model.update { old ->
+                                                            when (markSubTool) {
+                                                                ReaderAction.UNDERLINE -> old.copy(underline = color)
+                                                                ReaderAction.STRIKE -> old.copy(strike = color)
+                                                                else -> old.copy(highlight = color)
+                                                            }
+                                                        }
+                                                        markOrArm(markSubTool, color.argb)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    ToolbarGroup.WRITE -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
+                                        ) {
+                                            FilterChip(
+                                                selected = tool == ReaderAction.NOTE,
+                                                onClick = { placeNoteOrText(ReaderAction.NOTE) },
+                                                label = { Text(stringResource(R.string.reader_tool_note)) },
+                                                leadingIcon = { Icon(Icons.Default.AddComment, null, Modifier.size(18.dp)) }
+                                            )
+                                            FilterChip(
+                                                selected = tool == ReaderAction.FREE_TEXT,
+                                                onClick = { placeNoteOrText(ReaderAction.FREE_TEXT) },
+                                                label = { Text(stringResource(R.string.reader_tool_free_text)) },
+                                                leadingIcon = { Icon(Icons.Default.Title, null, Modifier.size(18.dp)) }
+                                            )
+                                        }
+                                    }
+
+                                    ToolbarGroup.DRAW -> {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
+                                        ) {
+                                            IconToggleButton(
+                                                checked = tool == ReaderAction.DRAW,
+                                                onCheckedChange = { tool = ReaderAction.DRAW }
+                                            ) {
+                                                Icon(Icons.Default.Draw, stringResource(R.string.reader_tool_draw))
+                                            }
+                                            IconToggleButton(
+                                                checked = tool == ReaderAction.ERASE,
+                                                onCheckedChange = { tool = ReaderAction.ERASE }
+                                            ) {
+                                                Icon(Icons.Default.AutoFixOff, stringResource(R.string.reader_tool_erase))
+                                            }
+                                            for (color in MarkColor.entries) {
+                                                ColorDotButton(
+                                                    argb = color.argb,
+                                                    selected = color == prefs.ink,
+                                                    contentDescription = stringResource(
+                                                        R.string.reader_color_pick_cd,
+                                                        stringResource(R.string.reader_tool_draw),
+                                                        stringResource(color.labelRes).lowercase()
+                                                    ),
+                                                    onClick = {
+                                                        tool = ReaderAction.DRAW
+                                                        model.update { it.copy(ink = color) }
+                                                    }
+                                                )
+                                            }
+                                            for (preset in inkPresets) {
+                                                val isChosen = abs(prefs.inkWidth - preset.width) < 0.4f
+                                                IconButton(
+                                                    onClick = {
+                                                        tool = ReaderAction.DRAW
+                                                        model.update { it.copy(inkWidth = preset.width) }
+                                                    },
+                                                    modifier = Modifier.size(LectorSpacing.minTouchTarget).semantics {
+                                                        selected = isChosen
+                                                    }
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(preset.dotDp.dp)
+                                                            .background(
+                                                                if (isChosen) MaterialTheme.colorScheme.primary
+                                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                LectorShapes.Pill
+                                                            )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ToolbarGroup.SIGN -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs)
+                                        ) {
+                                            FilledTonalButton(onClick = { panel = "signature" }) {
+                                                Icon(Icons.Default.Gesture, null, Modifier.size(18.dp))
+                                                Spacer(Modifier.width(LectorSpacing.xs))
+                                                Text(stringResource(R.string.reader_sign_new))
+                                            }
+                                            if (signature != null) {
+                                                FilterChip(
+                                                    selected = tool == ReaderAction.SIGN,
+                                                    onClick = {
+                                                        tool = ReaderAction.SIGN
+                                                        model.notice(resources.getString(R.string.notice_tap_page_signature))
+                                                    },
+                                                    label = { Text(stringResource(R.string.reader_sign_place)) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(LectorSpacing.xs))
+                                FilledIconButton(onClick = ::finishGroup) {
+                                    Icon(Icons.Default.Check, stringResource(R.string.common_done))
+                                }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Reader Menu Sheet (segmented lists: Navegar, Documento + Tools with current PDF, Lectura)
+    if (menu) {
+        ModalBottomSheet(onDismissRequest = { menu = false }) {
+            val canForm = session.info.rights.fill && session.info.fields.isNotEmpty()
+            val canPrint = session.info.rights.print
+            val docRows = buildList<Triple<ImageVector, Int, Pair<Int?, () -> Unit>>> {
+                add(Triple(Icons.Default.Share, R.string.common_share, null to { menu = false; panel = "share" }))
+                add(Triple(Icons.Default.SaveAlt, R.string.reader_action_export_annotated, R.string.reader_action_export_annotated_detail to { menu = false; panel = "annotatedExport" }))
+                if (canForm) add(Triple(Icons.Default.EditNote, R.string.reader_action_form, R.string.reader_action_form_detail to { menu = false; panel = "form" }))
+                if (canPrint) add(Triple(Icons.Default.Print, R.string.reader_action_print, null to { menu = false; model.printReader { printPdf(context, model, it) } }))
+                add(Triple(Icons.AutoMirrored.Filled.OpenInNew, R.string.reader_action_open_with, R.string.reader_action_open_with_detail to { menu = false; model.sharePdf(document) { openPdfWith(context, model, it) } }))
+            }
+            val directTools = listOf(
+                ToolMode.EXTRACT to Icons.AutoMirrored.Filled.CallSplit,
+                ToolMode.ROTATE to Icons.AutoMirrored.Filled.RotateRight,
+                ToolMode.DELETE to Icons.Default.DeleteOutline,
+                ToolMode.REORDER to Icons.Default.Reorder,
+                ToolMode.SPLIT to Icons.Default.ContentCut,
+                ToolMode.COMPRESS to Icons.Default.Compress,
+                ToolMode.OCR to Icons.Default.DocumentScanner,
+                ToolMode.PDF_TO_IMAGE to Icons.Default.Image
+            )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                contentPadding = PaddingValues(start = LectorSpacing.lg, end = LectorSpacing.lg, bottom = LectorSpacing.xxl),
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+            ) {
+                item {
+                    Text(
+                        text = stringResource(R.string.reader_menu_title),
+                        modifier = Modifier.padding(horizontal = LectorSpacing.xs),
+                        style = MaterialTheme.typography.headlineSmallEmphasized
+                    )
+                }
+
+                // Group 1: Navegar
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        SectionLabel(stringResource(R.string.reader_menu_section_navigate))
+                        SegmentedActionRow(
+                            index = 0,
+                            count = 4,
+                            icon = Icons.Default.Numbers,
+                            title = stringResource(R.string.reader_action_jump),
+                            detail = stringResource(R.string.common_page_of_total, page + 1, total),
+                            onClick = { menu = false; panel = "jump" }
+                        )
+                        SegmentedActionRow(
+                            index = 1,
+                            count = 4,
+                            icon = Icons.AutoMirrored.Filled.List,
+                            title = stringResource(R.string.reader_action_index),
+                            detail = stringResource(R.string.reader_action_index_detail),
+                            onClick = { menu = false; panel = "outline" }
+                        )
+                        val bookmarkedNow = page in data.bookmarks
+                        SegmentedActionRow(
+                            index = 2,
+                            count = 4,
+                            icon = Icons.Default.Bookmarks,
+                            title = stringResource(R.string.reader_action_bookmarks),
+                            detail = stringResource(R.string.reader_action_bookmarks_detail),
+                            trailing = {
+                                IconButton(onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    model.toggleBookmark(page)
+                                }) {
+                                    Icon(
+                                        imageVector = if (bookmarkedNow) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = stringResource(R.string.reader_bookmark_toggle),
+                                        tint = if (bookmarkedNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = { menu = false; panel = "bookmarks" }
+                        )
+                        SegmentedActionRow(
+                            index = 3,
+                            count = 4,
+                            icon = Icons.AutoMirrored.Filled.StickyNote2,
+                            title = stringResource(R.string.reader_action_notes),
+                            detail = stringResource(R.string.reader_action_notes_detail),
+                            onClick = { menu = false; panel = "notes" }
+                        )
+                    }
+                }
+
+                // Group 2: Documento + direct tools preloaded with current PDF
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        SectionLabel(stringResource(R.string.reader_menu_section_document))
+                        docRows.forEachIndexed { idx, (icon, titleRes, detailAndAction) ->
+                            SegmentedActionRow(
+                                index = idx,
+                                count = docRows.size,
+                                icon = icon,
+                                title = stringResource(titleRes),
+                                detail = detailAndAction.first?.let { stringResource(it) },
+                                onClick = detailAndAction.second
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)) {
+                        SectionLabel(stringResource(R.string.reader_menu_tools_heading))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(LectorSpacing.sm)
+                        ) {
+                            for ((toolMode, icon) in directTools) {
+                                AssistChip(
+                                    onClick = {
+                                        menu = false
+                                        model.openToolFromReader(toolMode)
+                                    },
+                                    label = { Text(stringResource(toolMode.labelRes)) },
+                                    leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Group 3: Lectura
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        SectionLabel(stringResource(R.string.reader_menu_section_reading))
+                        SegmentedActionRow(
+                            index = 0,
+                            count = 1,
+                            icon = Icons.Default.Tune,
+                            title = stringResource(R.string.reader_action_controls),
+                            detail = stringResource(R.string.reader_action_controls_detail),
+                            onClick = { menu = false; panel = "controls" }
+                        )
                     }
                 }
             }
@@ -747,20 +1220,33 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         "controls" -> ReaderControls(model, prefs, zoom, { zoom = it }, close)
         "signature" -> SignaturePad(close) {
             signature = it
+            activeGroup = ToolbarGroup.SIGN
             tool = ReaderAction.SIGN
-            toolbarVisible = true
             close()
             model.notice(resources.getString(R.string.notice_tap_page_signature))
         }
         "outline" -> ReaderIndex(model, session, page, close) { location -> follow(location); close() }
         "annotatedExport" -> ReaderList(stringResource(R.string.reader_export_sheet_title), close) {
             item {
-                ActionRow(Icons.Default.SaveAlt, stringResource(R.string.reader_export_save_copy), stringResource(R.string.reader_export_save_copy_detail)) {
-                    export(ExportRequest(false, false, baseName(document.originalName) + " - anotado.pdf"))
-                }
-                ActionRow(Icons.Default.Share, stringResource(R.string.reader_export_share_copy), stringResource(R.string.reader_export_share_copy_detail)) {
-                    close()
-                    model.shareAnnotated { launchShare(context, model, it) }
+                Column(
+                    modifier = Modifier.padding(horizontal = LectorSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+                ) {
+                    SegmentedActionRow(
+                        0, 2, Icons.Default.SaveAlt,
+                        stringResource(R.string.reader_export_save_copy),
+                        stringResource(R.string.reader_export_save_copy_detail)
+                    ) {
+                        export(ExportRequest(false, false, baseName(document.originalName) + " - anotado.pdf"))
+                    }
+                    SegmentedActionRow(
+                        1, 2, Icons.Default.Share,
+                        stringResource(R.string.reader_export_share_copy),
+                        stringResource(R.string.reader_export_share_copy_detail)
+                    ) {
+                        close()
+                        model.shareAnnotated { launchShare(context, model, it) }
+                    }
                 }
             }
         }
@@ -770,7 +1256,10 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     if (page in data.bookmarks) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
                     stringResource(if (page in data.bookmarks) R.string.reader_bookmark_remove_current else R.string.reader_bookmark_add_current),
                     stringResource(R.string.common_page_number, page + 1)
-                ) { model.toggleBookmark(page) }
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    model.toggleBookmark(page)
+                }
             }
             itemsIndexed(data.bookmarks.sorted(), key = { _, value -> value }) { _, bookmarked ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -826,11 +1315,24 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
         "form" -> FormSheet(session.info.fields, data.form, model::changeField, close) { panel = "saveForm" }
         "saveForm" -> ReaderList(stringResource(R.string.form_save_sheet_title), close) {
             item {
-                ActionRow(Icons.Default.EditNote, stringResource(R.string.form_save_editable), stringResource(R.string.form_save_editable_detail)) {
-                    export(ExportRequest(true, false, baseName(document.originalName) + " - formulario.pdf"))
-                }
-                ActionRow(Icons.Default.Lock, stringResource(R.string.form_save_flattened), stringResource(R.string.form_save_flattened_detail)) {
-                    export(ExportRequest(true, true, baseName(document.originalName) + " - aplanado.pdf"))
+                Column(
+                    modifier = Modifier.padding(horizontal = LectorSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+                ) {
+                    SegmentedActionRow(
+                        0, 2, Icons.Default.EditNote,
+                        stringResource(R.string.form_save_editable),
+                        stringResource(R.string.form_save_editable_detail)
+                    ) {
+                        export(ExportRequest(true, false, baseName(document.originalName) + " - formulario.pdf"))
+                    }
+                    SegmentedActionRow(
+                        1, 2, Icons.Default.Lock,
+                        stringResource(R.string.form_save_flattened),
+                        stringResource(R.string.form_save_flattened_detail)
+                    ) {
+                        export(ExportRequest(true, true, baseName(document.originalName) + " - aplanado.pdf"))
+                    }
                 }
             }
         }
@@ -850,6 +1352,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
                     val top = current.position.y.coerceIn(0f, .956f)
                     model.annotate(current.page, "note", listOf(Box(left, top, left + .044f, top + .044f)), color, text)
                 }
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 entry = null
             },
             delete = {
@@ -866,6 +1369,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             text = { Text(stringResource(R.string.reader_unsaved_message)) },
             confirmButton = {
                 Button(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     confirmLeave = false
                     model.progress(latestProgress)
                     model.commitAnnotationDraftsAndBack()
@@ -888,95 +1392,135 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
 private fun baseName(file: String) = if (file.endsWith(".pdf", true)) file.dropLast(4) else file
 
 @Composable
-private fun ReaderBar(content: @Composable () -> Unit) {
+private fun FloatingSelectionMenu(
+    modifier: Modifier,
+    moreExpanded: Boolean,
+    onToggleMore: (Boolean) -> Unit,
+    onCopy: () -> Unit,
+    onHighlight: () -> Unit,
+    onUnderline: () -> Unit,
+    onStrike: () -> Unit,
+    onNote: () -> Unit,
+    onSearch: () -> Unit,
+    onShare: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.md),
-        shape = MaterialTheme.shapes.extraLargeIncreased,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .92f),
+        modifier = modifier,
+        shape = LectorShapes.Pill,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 8.dp
     ) {
-        Column(Modifier.fillMaxWidth().padding(vertical = LectorSpacing.xs)) { content() }
-    }
-}
-
-@Composable
-private fun ReaderTools(tool: ReaderAction?, night: Boolean, choose: (ReaderAction) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = LectorSpacing.sm, vertical = LectorSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        for (action in ReaderAction.entries) {
-            val active = action == tool || action == ReaderAction.NIGHT && night
-            val label = stringResource(action.labelRes)
-            Column(
-                modifier = Modifier
-                    .width(64.dp)
-                    .heightIn(min = LectorSpacing.minTouchTarget)
-                    .clickable { choose(action) }
-                    .padding(vertical = LectorSpacing.xs)
-                    .semantics { selected = active },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (active) colors.primaryContainer else Color.Transparent,
-                    contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant
+        Row(
+            modifier = Modifier.padding(horizontal = LectorSpacing.xs, vertical = LectorSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SelectionChipButton(Icons.Default.ContentCopy, stringResource(R.string.reader_selection_copy), onCopy)
+            SelectionChipButton(Icons.Default.Highlight, stringResource(R.string.reader_tool_highlight), onHighlight)
+            SelectionChipButton(Icons.Default.FormatUnderlined, stringResource(R.string.reader_tool_underline), onUnderline)
+            Box {
+                SelectionChipButton(Icons.Default.MoreVert, stringResource(R.string.reader_selection_more)) {
+                    onToggleMore(true)
+                }
+                DropdownMenu(
+                    expanded = moreExpanded,
+                    onDismissRequest = { onToggleMore(false) }
                 ) {
-                    Icon(action.icon, label, Modifier.padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.xs).size(LectorSpacing.iconSizeSm))
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.reader_tool_strike)) },
+                        leadingIcon = { Icon(Icons.Default.StrikethroughS, null) },
+                        onClick = onStrike
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.reader_tool_note)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Comment, null) },
+                        onClick = onNote
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.reader_action_search)) },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        onClick = onSearch
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.common_share)) },
+                        leadingIcon = { Icon(Icons.Default.Share, null) },
+                        onClick = onShare
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.reader_selection_all)) },
+                        leadingIcon = { Icon(Icons.Default.SelectAll, null) },
+                        onClick = onSelectAll
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.common_close)) },
+                        leadingIcon = { Icon(Icons.Default.Close, null) },
+                        onClick = onClear
+                    )
                 }
-                Text(
-                    text = label,
-                    color = if (active) colors.primary else colors.onSurfaceVariant,
-                    style = if (active) MaterialTheme.typography.labelSmallEmphasized else MaterialTheme.typography.labelSmall,
-                    maxLines = 1
-                )
             }
         }
     }
 }
 
 @Composable
-private fun ReaderColors(action: ReaderAction, preferred: MarkColor, close: () -> Unit, pick: (MarkColor) -> Unit) {
-    val actionLabel = stringResource(action.labelRes)
-    ReaderIconRow {
-        for (color in MarkColor.entries) {
-            val colorLabel = stringResource(color.labelRes)
-            val description = stringResource(R.string.reader_color_pick_cd, actionLabel, colorLabel.lowercase())
-            IconButton(
-                onClick = { pick(color) },
-                modifier = Modifier.size(LectorSpacing.minTouchTarget).semantics {
-                    contentDescription = description
-                    selected = color == preferred
-                }
-            ) {
-                Box(Modifier.size(28.dp).background(Color(color.argb), LectorShapes.Pill), contentAlignment = Alignment.Center) {
-                    if (color == preferred) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.Black)
-                }
-            }
-        }
-        IconButton(onClick = close, modifier = Modifier.size(LectorSpacing.minTouchTarget)) {
-            Icon(Icons.Default.Close, stringResource(R.string.reader_color_close_cd))
-        }
+private fun SelectionChipButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = LectorSpacing.sm, vertical = LectorSpacing.xs),
+        modifier = Modifier.heightIn(min = LectorSpacing.minTouchTarget)
+    ) {
+        Icon(icon, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(LectorSpacing.xs))
+        Text(label, style = MaterialTheme.typography.labelMediumEmphasized, maxLines = 1)
     }
 }
 
 @Composable
-private fun ReaderIconRow(content: @Composable RowScope.() -> Unit) {
-    Row(
+private fun ToolbarGroupButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .widthIn(min = 68.dp)
+            .heightIn(min = LectorSpacing.minTouchTarget)
+            .clickable(onClick = onClick)
             .padding(horizontal = LectorSpacing.sm, vertical = LectorSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.xs, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content
-    )
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, label, Modifier.size(LectorSpacing.iconSizeSm))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmallEmphasized,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ColorDotButton(
+    argb: Int,
+    selected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(LectorSpacing.minTouchTarget).semantics {
+            this.contentDescription = contentDescription
+            this.selected = selected
+        }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .background(Color(argb), LectorShapes.Pill),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = Color.Black)
+        }
+    }
 }
 
 @Composable
@@ -997,54 +1541,141 @@ private fun ReaderList(title: String, dismiss: () -> Unit, content: androidx.com
 
 @Composable
 private fun ReaderControls(model: LectorViewModel, prefs: Preferences, zoom: Float, changeZoom: (Float) -> Unit, dismiss: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
     ReaderList(stringResource(R.string.reader_action_controls), dismiss) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = LectorSpacing.lg, end = LectorSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
             ) {
-                Text(
-                    text = stringResource(R.string.reader_controls_zoom, (zoom * 100).roundToInt()),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMediumEmphasized
-                )
-                IconButton(onClick = { changeZoom((zoom / 1.35f).coerceAtLeast(1f)) }, enabled = zoom > 1f) {
-                    Icon(Icons.Default.ZoomOut, stringResource(R.string.reader_controls_zoom_out_cd))
+                Column(verticalArrangement = Arrangement.spacedBy(LectorSpacing.sm)) {
+                    SectionLabel(stringResource(R.string.reader_controls_theme))
+                    val themes = Reading.entries
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        themes.forEachIndexed { index, theme ->
+                            SegmentedButton(
+                                selected = prefs.reading == theme,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    model.update { it.copy(reading = theme) }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = themes.size),
+                                icon = {
+                                    Icon(
+                                        imageVector = when (theme) {
+                                            Reading.DAY -> Icons.Default.LightMode
+                                            Reading.SEPIA -> Icons.Default.WbTwilight
+                                            Reading.NIGHT -> Icons.Default.DarkMode
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            ) {
+                                Text(stringResource(theme.labelRes), maxLines = 1)
+                            }
+                        }
+                    }
                 }
-                IconButton(onClick = { changeZoom((zoom * 1.35f).coerceAtMost(4f)) }, enabled = zoom < 4f) {
-                    Icon(Icons.Default.ZoomIn, stringResource(R.string.reader_controls_zoom_in_cd))
+
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = LectorSpacing.lg, end = LectorSpacing.sm, top = LectorSpacing.xs, bottom = LectorSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reader_controls_zoom, (zoom * 100).roundToInt()),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMediumEmphasized
+                        )
+                        IconButton(onClick = { changeZoom((zoom / 1.35f).coerceAtLeast(1f)) }, enabled = zoom > 1f) {
+                            Icon(Icons.Default.ZoomOut, stringResource(R.string.reader_controls_zoom_out_cd))
+                        }
+                        IconButton(onClick = { changeZoom((zoom * 1.35f).coerceAtMost(4f)) }, enabled = zoom < 4f) {
+                            Icon(Icons.Default.ZoomIn, stringResource(R.string.reader_controls_zoom_in_cd))
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    SegmentedActionRow(
+                        index = 0,
+                        count = 4,
+                        icon = Icons.Default.Fullscreen,
+                        title = stringResource(R.string.reader_controls_fullscreen),
+                        detail = stringResource(if (prefs.fullscreen) R.string.common_enabled_f else R.string.common_disabled_f),
+                        trailing = {
+                            Switch(
+                                checked = prefs.fullscreen,
+                                onCheckedChange = { enabled ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    model.update { it.copy(fullscreen = enabled) }
+                                }
+                            )
+                        },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            model.update { it.copy(fullscreen = !it.fullscreen) }
+                        }
+                    )
+                    SegmentedActionRow(
+                        index = 1,
+                        count = 4,
+                        icon = Icons.Default.ScreenRotation,
+                        title = stringResource(R.string.reader_controls_lock_rotation),
+                        detail = stringResource(if (prefs.lockRotation) R.string.common_enabled else R.string.common_disabled),
+                        trailing = {
+                            Switch(
+                                checked = prefs.lockRotation,
+                                onCheckedChange = { enabled -> model.update { it.copy(lockRotation = enabled) } }
+                            )
+                        },
+                        onClick = { model.update { it.copy(lockRotation = !it.lockRotation) } }
+                    )
+                    SegmentedActionRow(
+                        index = 2,
+                        count = 4,
+                        icon = Icons.Default.BrightnessMedium,
+                        title = stringResource(R.string.reader_controls_own_brightness),
+                        detail = stringResource(if (prefs.ownBrightness) R.string.common_enabled else R.string.common_disabled),
+                        trailing = {
+                            Switch(
+                                checked = prefs.ownBrightness,
+                                onCheckedChange = { enabled -> model.update { it.copy(ownBrightness = enabled) } }
+                            )
+                        },
+                        onClick = { model.update { it.copy(ownBrightness = !it.ownBrightness) } }
+                    )
+                    SegmentedActionRow(
+                        index = 3,
+                        count = 4,
+                        icon = Icons.Default.StayCurrentPortrait,
+                        title = stringResource(R.string.reader_controls_keep_on),
+                        detail = stringResource(if (prefs.keepOn) R.string.common_enabled else R.string.common_disabled),
+                        trailing = {
+                            Switch(
+                                checked = prefs.keepOn,
+                                onCheckedChange = { enabled -> model.update { it.copy(keepOn = enabled) } }
+                            )
+                        },
+                        onClick = { model.update { it.copy(keepOn = !it.keepOn) } }
+                    )
+                }
+
+                if (prefs.ownBrightness) {
+                    var brightness by remember(prefs.brightness) { mutableFloatStateOf(prefs.brightness) }
+                    Slider(
+                        value = brightness,
+                        onValueChange = { brightness = it },
+                        modifier = Modifier.padding(horizontal = LectorSpacing.sm),
+                        valueRange = .05f..1f,
+                        onValueChangeFinished = { model.update { it.copy(brightness = brightness) } }
+                    )
                 }
             }
-            ActionRow(
-                Icons.Default.Fullscreen,
-                stringResource(R.string.reader_controls_fullscreen),
-                stringResource(if (prefs.fullscreen) R.string.common_enabled_f else R.string.common_disabled_f)
-            ) { model.update { it.copy(fullscreen = !it.fullscreen) } }
-            ActionRow(
-                Icons.Default.ScreenRotation,
-                stringResource(R.string.reader_controls_lock_rotation),
-                stringResource(if (prefs.lockRotation) R.string.common_enabled else R.string.common_disabled)
-            ) { model.update { it.copy(lockRotation = !it.lockRotation) } }
-            ActionRow(
-                Icons.Default.BrightnessMedium,
-                stringResource(R.string.reader_controls_own_brightness),
-                stringResource(if (prefs.ownBrightness) R.string.common_enabled else R.string.common_disabled)
-            ) { model.update { it.copy(ownBrightness = !it.ownBrightness) } }
-            if (prefs.ownBrightness) {
-                var brightness by remember(prefs.brightness) { mutableFloatStateOf(prefs.brightness) }
-                Slider(
-                    value = brightness,
-                    onValueChange = { brightness = it },
-                    modifier = Modifier.padding(horizontal = LectorSpacing.xl),
-                    valueRange = .05f..1f,
-                    onValueChangeFinished = { model.update { it.copy(brightness = brightness) } }
-                )
-            }
-            ActionRow(
-                Icons.Default.StayCurrentPortrait,
-                stringResource(R.string.reader_controls_keep_on),
-                stringResource(if (prefs.keepOn) R.string.common_enabled else R.string.common_disabled)
-            ) { model.update { it.copy(keepOn = !it.keepOn) } }
         }
     }
 }
@@ -1126,20 +1757,4 @@ private fun NoteDialog(
             }
         }
     )
-}
-
-@Composable
-private fun SelectionAction(icon: ImageVector, label: String, click: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .width(64.dp)
-            .heightIn(min = LectorSpacing.minTouchTarget)
-            .clickable(onClick = click)
-            .padding(vertical = LectorSpacing.xs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, label, Modifier.size(LectorSpacing.iconSizeSm), tint = MaterialTheme.colorScheme.onSurface)
-        Text(label, Modifier.padding(top = LectorSpacing.xs), style = MaterialTheme.typography.labelSmall)
-    }
 }

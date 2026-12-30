@@ -37,7 +37,16 @@ data class ToolState(
     val images: List<Source> = emptyList(),
     val order: List<Int> = emptyList()
 )
-data class Notice(val message: String, val image: Uri? = null)
+data class BusyState(
+    val label: String,
+    val progress: Float? = null,
+    val cancellable: Boolean = false
+)
+data class Notice(
+    val message: String,
+    val image: Uri? = null,
+    val retry: (() -> Unit)? = null
+)
 data class AnnotationHistoryState(val canUndo: Boolean = false, val canRedo: Boolean = false)
 private data class AnnotationEdit(val before: List<Annotation>, val after: List<Annotation>)
 private class AnnotationHistory {
@@ -65,7 +74,9 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val library = repository.dao.library().stateIn(viewModelScope, started, emptyList())
     val preferences = repository.settings.values.stateIn(viewModelScope, SharingStarted.Eagerly, Preferences())
     val screen = MutableStateFlow(Screen.LIBRARY)
-    val busy = MutableStateFlow<String?>(null)
+    val busy = MutableStateFlow<BusyState?>(null)
+    val readerImmersive = MutableStateFlow(false)
+    val inSettingsSubscreen = MutableStateFlow(false)
     val reader = MutableStateFlow<ReaderData?>(null)
     val tool = MutableStateFlow(ToolState())
     val search = MutableStateFlow(SearchState())
@@ -81,6 +92,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     val notices = noticeQueue.receiveAsFlow()
     private var readerObserver: Job? = null
     private var searchJob: Job? = null
+    private var activeActionJob: Job? = null
     private var searchToken = 0L
     private val pageText = LruCache<Int, PageText>(12)
     private val progressQueue = Channel<Progress>(Channel.UNLIMITED)
@@ -126,21 +138,50 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         ack.await()
     }
 
-    fun notice(text: String, image: Uri? = null) { noticeQueue.trySend(Notice(text, image)) }
+    fun notice(text: String, image: Uri? = null, retry: (() -> Unit)? = null) {
+        noticeQueue.trySend(Notice(text, image, retry))
+    }
 
-    private fun action(label: String, block: suspend () -> Unit) {
+    fun setReaderImmersive(immersive: Boolean) {
+        readerImmersive.value = immersive
+    }
+
+    fun setSettingsSubscreen(active: Boolean) {
+        inSettingsSubscreen.value = active
+    }
+
+    fun cancelActiveTask() {
+        if (busy.value?.cancellable != true) return
+        activeActionJob?.cancel()
+        activeActionJob = null
+        busy.value = null
+        notice(str(R.string.busy_task_cancelled))
+    }
+
+    private fun action(
+        label: String,
+        cancellable: Boolean = false,
+        retry: (() -> Unit)? = null,
+        block: suspend () -> Unit
+    ) {
         if (busy.value != null) return
-        busy.value = label
-        viewModelScope.launch {
+        busy.value = BusyState(label = label, progress = null, cancellable = cancellable)
+        val job = viewModelScope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { notice(pdfError(error)) }
-            finally { busy.value = null }
+            catch (error: Exception) { notice(pdfError(error), retry = retry) }
+            finally {
+                busy.value = null
+                activeActionJob = null
+            }
         }
+        activeActionJob = job
     }
 
     fun navigate(destination: Screen) {
         if (screen.value != destination) returnedTo.addLast(screen.value)
+        if (destination != Screen.SETTINGS) inSettingsSubscreen.value = false
+        if (destination != Screen.READER) readerImmersive.value = false
         screen.value = destination
         if (destination == Screen.SETTINGS) refreshCache()
     }
@@ -148,6 +189,8 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTab(destination: Screen) {
         if (busy.value != null || screen.value == Screen.READER || destination == Screen.READER) return
         returnedTo.clear()
+        inSettingsSubscreen.value = false
+        readerImmersive.value = false
         screen.value = destination
         if (destination == Screen.SETTINGS) refreshCache()
     }
@@ -157,6 +200,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = null
         readerObserver?.cancel()
         readerObserver = null
+        readerImmersive.value = false
         pageText.evictAll()
         reader.value?.session?.source?.let(repository::release)
         reader.value = null
@@ -222,7 +266,10 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         openDocument(request.uri, request.flags, password)
     }
 
-    private fun openDocument(uri: Uri, flags: Int, password: String) = action(str(R.string.busy_opening_pdf)) {
+    private fun openDocument(uri: Uri, flags: Int, password: String): Unit = action(
+        label = str(R.string.busy_opening_pdf),
+        retry = { openDocument(uri, flags, password) }
+    ) {
         passwordRequest.value = null
         reader.value?.session?.document?.uri?.let { formDraftSaver.flush(it) }
         formDraftSaver.flush(uri.toString())
@@ -361,7 +408,7 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (search.value.token == token) search.value = SearchState(query = query, token = token)
-                notice(pdfError(error))
+                notice(pdfError(error), retry = { search(query) })
             }
         }
     }
@@ -383,12 +430,17 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         changeAnnotation(annotation)
     }
 
-    fun addStroke(page: Int, kind: String, strokes: List<List<Offset>>) {
+    fun addStroke(
+        page: Int,
+        kind: String,
+        strokes: List<List<Offset>>,
+        color: Int = if (kind == "signature") 0xff223c78.toInt() else preferences.value.ink.argb,
+        width: Float = if (kind == "signature") 2.4f else preferences.value.inkWidth
+    ) {
         val session = reader.value?.session ?: return
         if (!session.info.rights.annotate || strokes.none { it.size >= 2 }) return
-        val color = if (kind == "signature") 0xff223c78.toInt() else preferences.value.underline.argb
         changeAnnotation(Annotation(UUID.randomUUID().toString(), session.document.uri, page, kind, color,
-            encodeStrokes(strokes), size = if (kind == "signature") 2.4f else 2.0f, auto = preferences.value.autoSave))
+            encodeStrokes(strokes), size = width, auto = preferences.value.autoSave))
     }
     fun eraseAt(page: Int, points: List<Offset>) {
         val current = reader.value ?: return
@@ -584,15 +636,25 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
     private fun pageAnnotations(session: ReaderSession) =
         reader.value?.takeIf { it.session == session }?.annotations.orEmpty().groupBy(Annotation::page)
 
-    fun saveImages(session: ReaderSession, pages: List<Int>) =
+    fun saveImages(session: ReaderSession, pages: List<Int>): Unit =
         action(
-            if (pages.size == 1) str(R.string.busy_saving_image_one)
-            else str(R.string.busy_saving_image_many, pages.size)
+            label = if (pages.size == 1) str(R.string.busy_saving_image_one)
+            else str(R.string.busy_saving_image_many, pages.size),
+            cancellable = pages.size > 1,
+            retry = { saveImages(session, pages) }
         ) {
             if (!session.info.rights.copy) { notice(str(R.string.notice_pdf_restricts_copy_images)); return@action }
             val notes = pageAnnotations(session)
             val dpi = preferences.value.dpi
-            val saved = pages.distinct().sorted().map { page ->
+            val ordered = pages.distinct().sorted()
+            val saved = ordered.mapIndexed { index, page ->
+                if (ordered.size > 1) {
+                    busy.value = BusyState(
+                        label = str(R.string.busy_saving_image_many, ordered.size),
+                        progress = index.toFloat() / ordered.size,
+                        cancellable = true
+                    )
+                }
                 repository.saveImage(session, page, dpi, notes[page].orEmpty())
             }
             if (saved.isNotEmpty()) {
@@ -607,6 +669,17 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         tool.value.images.forEach(repository::release)
         tool.value = ToolState(mode)
     }
+
+    fun openToolFromReader(mode: ToolMode) {
+        val currentUri = reader.value?.session?.document?.uri ?: return
+        flushFormDraft()
+        changeTool(mode)
+        navigate(Screen.TOOLS)
+        if (mode != ToolMode.IMAGE_TO_PDF) {
+            inputs(listOf(Uri.parse(currentUri)), 0)
+        }
+    }
+
     fun inputs(uris: List<Uri>, flags: Int) = action(str(R.string.busy_preparing_preview)) {
         val current = tool.value
         val mode = current.mode ?: return@action
@@ -647,7 +720,11 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         tool.value = current.copy(images = current.images.filterIndexed { i, _ -> i != index })
     }
 
-    fun convertToImages(format: ImageFormat, send: ((PreparedShare) -> Unit)? = null) = action(str(R.string.busy_converting_pages)) {
+    fun convertToImages(format: ImageFormat, send: ((PreparedShare) -> Unit)? = null): Unit = action(
+        label = str(R.string.busy_converting_pages),
+        cancellable = true,
+        retry = { convertToImages(format, send) }
+    ) {
         val current = tool.value
         val input = current.files.singleOrNull() ?: return@action
         val pages = current.selected.sorted()
@@ -655,7 +732,16 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         if (pages.isEmpty()) return@action
         if (send != null) send(repository.shareConvertedPages(input, pages, dpi, format))
         else {
-            val saved = pages.map { repository.saveConvertedPage(input, it, dpi, format) }
+            val saved = pages.mapIndexed { index, page ->
+                if (pages.size > 1) {
+                    busy.value = BusyState(
+                        label = str(R.string.busy_converting_pages),
+                        progress = index.toFloat() / pages.size,
+                        cancellable = true
+                    )
+                }
+                repository.saveConvertedPage(input, page, dpi, format)
+            }
             notice(
                 if (saved.size == 1) str(R.string.notice_image_saved_one)
                 else str(R.string.notice_image_saved_many, saved.size),
@@ -664,7 +750,10 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun shareConvertedPdf(send: (PreparedShare) -> Unit) = action(str(R.string.busy_creating_pdf)) {
+    fun shareConvertedPdf(send: (PreparedShare) -> Unit): Unit = action(
+        label = str(R.string.busy_creating_pdf),
+        retry = { shareConvertedPdf(send) }
+    ) {
         send(repository.shareImagesAsPdf(tool.value.images))
     }
 
@@ -696,25 +785,39 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
             current.copy(rotations = rotations.filterValues { it != 0 })
         }
     }
-    internal fun preparePrint(ready: (PrintablePdf) -> Unit) = action(str(R.string.busy_preparing_print)) {
+    internal fun preparePrint(ready: (PrintablePdf) -> Unit): Unit = action(
+        label = str(R.string.busy_preparing_print),
+        retry = { preparePrint(ready) }
+    ) {
         val input = tool.value.files.singleOrNull() ?: return@action
         ready(repository.printable(input.source, input.sizes.size))
     }
 
-    internal fun printReader(ready: (PrintablePdf) -> Unit) = action(str(R.string.busy_preparing_print)) {
+    internal fun printReader(ready: (PrintablePdf) -> Unit): Unit = action(
+        label = str(R.string.busy_preparing_print),
+        retry = { printReader(ready) }
+    ) {
         val current = reader.value ?: return@action
         val session = current.session
         ready(repository.printable(session.source, session.info.sizes.size, session.info.rights,
             session.document.uri, current.annotations, current.form))
     }
 
-    fun splitPdf(destination: Uri, pagesPerPart: Int) = action(str(R.string.busy_splitting_pdf)) {
+    fun splitPdf(destination: Uri, pagesPerPart: Int): Unit = action(
+        label = str(R.string.busy_splitting_pdf),
+        cancellable = true,
+        retry = { splitPdf(destination, pagesPerPart) }
+    ) {
         val input = tool.value.files.singleOrNull() ?: return@action
         val count = repository.splitPdf(input, destination, pagesPerPart)
         notice(str(R.string.notice_zip_saved, count))
     }
 
-    fun runTool(destination: Uri) = action(str(R.string.busy_creating_the_pdf)) {
+    fun runTool(destination: Uri): Unit = action(
+        label = str(R.string.busy_creating_the_pdf),
+        cancellable = tool.value.mode == ToolMode.OCR || tool.value.mode == ToolMode.COMPRESS,
+        retry = { runTool(destination) }
+    ) {
         val current = tool.value
         val mode = current.mode ?: return@action
         if (mode == ToolMode.IMAGE_TO_PDF) {
@@ -727,8 +830,19 @@ class LectorViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (mode == ToolMode.OCR) {
             val input = current.files.singleOrNull() ?: return@action
+            val totalSelected = current.selected.size.coerceAtLeast(1)
+            busy.value = BusyState(
+                label = str(R.string.busy_ocr_progress, 0, totalSelected),
+                progress = 0f,
+                cancellable = true
+            )
             val count = repository.recognizePdf(input, destination, current.selected) { page, total ->
-                busy.value = str(R.string.busy_ocr_progress, page, total)
+                val denom = total.coerceAtLeast(1)
+                busy.value = BusyState(
+                    label = str(R.string.busy_ocr_progress, page, denom),
+                    progress = (page.toFloat() / denom).coerceIn(0f, 1f),
+                    cancellable = true
+                )
             }
             notice(when (count) {
                 0 -> str(R.string.notice_ocr_none)

@@ -6,8 +6,6 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import com.cloudnx.lectorpdf.Accent
 import com.cloudnx.lectorpdf.Appearance
 
@@ -15,19 +13,15 @@ import com.cloudnx.lectorpdf.Appearance
 fun LectorTheme(
     appearance: Appearance,
     accent: Accent,
-    textScale: Float = 1f,
+    amoled: Boolean = false,
     reduceMotion: Boolean = systemReducesMotion(),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val colorScheme = lectorColorScheme(appearance, accent, systemDark, context)
-    val density = LocalDensity.current
+    val colorScheme = lectorColorScheme(appearance, accent, amoled, systemDark, context)
 
-    CompositionLocalProvider(
-        LocalDensity provides Density(density.density, density.fontScale * textScale),
-        LocalReduceMotion provides reduceMotion
-    ) {
+    CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),

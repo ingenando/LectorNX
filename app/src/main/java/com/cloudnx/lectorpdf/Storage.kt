@@ -89,11 +89,9 @@ abstract class LibraryDatabase : RoomDatabase() {
 }
 
 enum class Appearance(@get:androidx.annotation.StringRes val labelRes: Int) {
-    DARK(R.string.appearance_dark),
-    AMOLED(R.string.appearance_amoled),
-    SEPIA(R.string.appearance_sepia),
+    SYSTEM(R.string.appearance_system),
     LIGHT(R.string.appearance_light),
-    SYSTEM(R.string.appearance_system)
+    DARK(R.string.appearance_dark)
 }
 enum class Reading(@get:androidx.annotation.StringRes val labelRes: Int) {
     DAY(R.string.reading_day),
@@ -101,11 +99,11 @@ enum class Reading(@get:androidx.annotation.StringRes val labelRes: Int) {
     NIGHT(R.string.reading_night)
 }
 enum class Accent(@get:androidx.annotation.StringRes val labelRes: Int) {
+    DYNAMIC(R.string.accent_dynamic),
     BLUE(R.string.accent_blue),
     GREEN(R.string.accent_green),
     PURPLE(R.string.accent_purple),
-    ORANGE(R.string.accent_orange),
-    DYNAMIC(R.string.accent_dynamic)
+    ORANGE(R.string.accent_orange)
 }
 enum class MarkColor(@get:androidx.annotation.StringRes val labelRes: Int, val argb: Int) {
     YELLOW(R.string.mark_color_yellow, 0xFFFFD648.toInt()),
@@ -115,10 +113,62 @@ enum class MarkColor(@get:androidx.annotation.StringRes val labelRes: Int, val a
     ORANGE(R.string.mark_color_orange, 0xFFFF974B.toInt());
 }
 
+internal data class MigratedAppearance(
+    val appearance: Appearance,
+    val amoled: Boolean,
+    val reading: Reading
+)
+
+/**
+ * Pure migration helper for legacy DataStore appearance values:
+ * - "SEPIA" -> Appearance.LIGHT, amoled = false, Reading.SEPIA
+ * - "AMOLED" -> Appearance.DARK, amoled = true, keeps existing Reading
+ * - "DARK" / "LIGHT" / "SYSTEM" -> mapped directly with stored amoled flag
+ */
+internal fun migrateAppearancePrefs(
+    rawAppearance: String?,
+    rawAmoled: Boolean?,
+    rawReading: String?
+): MigratedAppearance {
+    val storedReading = Reading.entries.find { it.name == rawReading } ?: Reading.DAY
+    return when (rawAppearance) {
+        "SEPIA" -> MigratedAppearance(
+            appearance = Appearance.LIGHT,
+            amoled = false,
+            reading = Reading.SEPIA
+        )
+        "AMOLED" -> MigratedAppearance(
+            appearance = Appearance.DARK,
+            amoled = true,
+            reading = storedReading
+        )
+        "DARK" -> MigratedAppearance(
+            appearance = Appearance.DARK,
+            amoled = rawAmoled ?: false,
+            reading = storedReading
+        )
+        "LIGHT" -> MigratedAppearance(
+            appearance = Appearance.LIGHT,
+            amoled = rawAmoled ?: false,
+            reading = storedReading
+        )
+        "SYSTEM" -> MigratedAppearance(
+            appearance = Appearance.SYSTEM,
+            amoled = rawAmoled ?: false,
+            reading = storedReading
+        )
+        else -> MigratedAppearance(
+            appearance = Appearance.SYSTEM,
+            amoled = rawAmoled ?: false,
+            reading = storedReading
+        )
+    }
+}
+
 data class Preferences(
-    val appearance: Appearance = Appearance.DARK,
+    val appearance: Appearance = Appearance.SYSTEM,
+    val amoled: Boolean = false,
     val accent: Accent = Accent.BLUE,
-    val textScale: Float = 1f,
     val reading: Reading = Reading.DAY,
     val single: Boolean = false,
     val twoPagesLandscape: Boolean = false,
@@ -130,6 +180,9 @@ data class Preferences(
     val lockRotation: Boolean = false,
     val highlight: MarkColor = MarkColor.YELLOW,
     val underline: MarkColor = MarkColor.BLUE,
+    val strike: MarkColor = MarkColor.PINK,
+    val ink: MarkColor = MarkColor.BLUE,
+    val inkWidth: Float = 2.0f,
     val autoSave: Boolean = true,
     val dpi: Int = 300
 )
@@ -142,11 +195,17 @@ class SettingsRepository(private val context: Context) {
         fun string(key: String) = values[stringPreferencesKey(key)]
         fun bool(key: String, fallback: Boolean) = values[booleanPreferencesKey(key)] ?: fallback
         fun number(key: String, fallback: Float) = values[floatPreferencesKey(key)] ?: fallback
+        val migrated = migrateAppearancePrefs(
+            rawAppearance = string("appearance"),
+            rawAmoled = values[booleanPreferencesKey("amoled")],
+            rawReading = string("reading")
+        )
+        val underline = MarkColor.entries.find { it.name == string("underline") } ?: MarkColor.BLUE
         return Preferences(
-            appearance = Appearance.entries.find { it.name == string("appearance") } ?: Appearance.DARK,
+            appearance = migrated.appearance,
+            amoled = migrated.amoled,
             accent = Accent.entries.find { it.name == string("accent") } ?: Accent.BLUE,
-            textScale = number("textScale", 1f),
-            reading = Reading.entries.find { it.name == string("reading") } ?: Reading.DAY,
+            reading = migrated.reading,
             single = bool("single", false),
             twoPagesLandscape = bool("twoPagesLandscape", false),
             keepOn = bool("keepOn", true),
@@ -156,7 +215,10 @@ class SettingsRepository(private val context: Context) {
             fullscreen = bool("fullscreen", false),
             lockRotation = bool("lockRotation", false),
             highlight = MarkColor.entries.find { it.name == string("highlight") } ?: MarkColor.YELLOW,
-            underline = MarkColor.entries.find { it.name == string("underline") } ?: MarkColor.BLUE,
+            underline = underline,
+            strike = MarkColor.entries.find { it.name == string("strike") } ?: MarkColor.PINK,
+            ink = MarkColor.entries.find { it.name == string("ink") } ?: underline,
+            inkWidth = number("inkWidth", 2.0f).coerceIn(1.2f, 5.0f),
             autoSave = bool("autoSave", true),
             dpi = values[intPreferencesKey("dpi")] ?: 300
         )
@@ -166,8 +228,9 @@ class SettingsRepository(private val context: Context) {
         store.edit { values ->
             val new = change(read(values))
             values[stringPreferencesKey("appearance")] = new.appearance.name
+            values[booleanPreferencesKey("amoled")] = new.amoled
             values[stringPreferencesKey("accent")] = new.accent.name
-            values[floatPreferencesKey("textScale")] = new.textScale
+            values.remove(floatPreferencesKey("textScale"))
             values[stringPreferencesKey("reading")] = new.reading.name
             values[booleanPreferencesKey("single")] = new.single
             values[booleanPreferencesKey("twoPagesLandscape")] = new.twoPagesLandscape
@@ -179,6 +242,9 @@ class SettingsRepository(private val context: Context) {
             values[booleanPreferencesKey("lockRotation")] = new.lockRotation
             values[stringPreferencesKey("highlight")] = new.highlight.name
             values[stringPreferencesKey("underline")] = new.underline.name
+            values[stringPreferencesKey("strike")] = new.strike.name
+            values[stringPreferencesKey("ink")] = new.ink.name
+            values[floatPreferencesKey("inkWidth")] = new.inkWidth
             values[booleanPreferencesKey("autoSave")] = new.autoSave
             values[intPreferencesKey("dpi")] = new.dpi
         }

@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -19,6 +20,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -36,11 +38,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -56,6 +58,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cloudnx.lectorpdf.ui.theme.LectorMotion
 import com.cloudnx.lectorpdf.ui.theme.LectorShapes
 import com.cloudnx.lectorpdf.ui.theme.LectorSpacing
 import com.cloudnx.lectorpdf.ui.theme.LectorTheme
@@ -64,6 +67,7 @@ import kotlinx.coroutines.CancellationException
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 fun pdfPicker(multiple: Boolean = false) = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
     type = "application/pdf"
@@ -77,17 +81,46 @@ fun getUris(intent: Intent): List<Uri> {
     return if (clips == null) listOfNotNull(intent.data) else List(clips.itemCount) { clips.getItemAt(it).uri }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun LectorLoadingIndicator(modifier: Modifier = Modifier) {
+    LoadingIndicator(modifier = modifier)
+}
+
+private data class NavTab(
+    val screen: Screen,
+    val labelRes: Int,
+    val icon: ImageVector
+)
+
+private val mainNavTabs = listOf(
+    NavTab(Screen.LIBRARY, R.string.nav_home, Icons.Default.Home),
+    NavTab(Screen.TOOLS, R.string.nav_tools, Icons.Default.Build),
+    NavTab(Screen.SETTINGS, R.string.nav_settings, Icons.Default.Settings)
+)
+
 @Composable
 fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
     val prefs by model.preferences.collectAsStateWithLifecycle()
     val screen by model.screen.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
+    val readerImmersive by model.readerImmersive.collectAsStateWithLifecycle()
+    val inSettingsSubscreen by model.inSettingsSubscreen.collectAsStateWithLifecycle()
+    val toolState by model.tool.collectAsStateWithLifecycle()
     val passwordRequest by model.passwordRequest.collectAsStateWithLifecycle()
     val active by model.reader.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val dark = isDarkAppearance(prefs.appearance, systemDark)
     val snackbar = remember { SnackbarHostState() }
     val reading = screen == Screen.READER
+    val hideSystemBars = reading && (prefs.fullscreen || readerImmersive)
+    val config = LocalConfiguration.current
+    val useRail = config.screenWidthDp >= 600 ||
+        (config.orientation == Configuration.ORIENTATION_LANDSCAPE && config.screenWidthDp >= 560)
+    val showBottomBar = !useRail &&
+        !reading &&
+        !(screen == Screen.SETTINGS && inSettingsSubscreen) &&
+        !(screen == Screen.TOOLS && toolState.mode != null)
 
     SideEffect {
         val window = activity.window
@@ -96,12 +129,17 @@ fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
         controller.isAppearanceLightNavigationBars = !dark
         WindowCompat.setDecorFitsSystemWindows(window, false)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (reading && prefs.fullscreen) {
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val cutoutMode = if (reading) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            if (window.attributes.layoutInDisplayCutoutMode != cutoutMode) {
+                window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutoutMode }
+            }
+        }
+        if (hideSystemBars) {
+            controller.hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
         } else {
-            controller.show(WindowInsetsCompat.Type.statusBars())
-            controller.show(WindowInsetsCompat.Type.navigationBars())
+            controller.show(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
         }
         if (reading && prefs.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -116,19 +154,28 @@ fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
 
     LaunchedEffect(model) {
         model.notices.collect { notice ->
+            val actionLabel = when {
+                notice.retry != null -> activity.getString(R.string.common_retry)
+                notice.image != null -> activity.getString(R.string.common_view)
+                else -> null
+            }
             val result = snackbar.showSnackbar(
                 message = notice.message,
-                actionLabel = if (notice.image != null) activity.getString(R.string.common_view) else null,
-                duration = if (notice.image != null) SnackbarDuration.Long else SnackbarDuration.Short
+                actionLabel = actionLabel,
+                duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
             )
-            if (result == SnackbarResult.ActionPerformed && notice.image != null) {
-                val mime = activity.contentResolver.getType(notice.image) ?: "image/*"
-                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(notice.image, mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                try {
-                    activity.startActivity(intent)
-                } catch (_: ActivityNotFoundException) {
-                    model.notice(activity.getString(R.string.notice_image_in_gallery))
+            if (result == SnackbarResult.ActionPerformed) {
+                if (notice.retry != null) {
+                    notice.retry.invoke()
+                } else if (notice.image != null) {
+                    val mime = activity.contentResolver.getType(notice.image) ?: "image/*"
+                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(notice.image, mime)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    try {
+                        activity.startActivity(intent)
+                    } catch (_: ActivityNotFoundException) {
+                        model.notice(activity.getString(R.string.notice_image_in_gallery))
+                    }
                 }
             }
         }
@@ -139,43 +186,33 @@ fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
     LectorTheme(
         appearance = prefs.appearance,
         accent = prefs.accent,
-        textScale = prefs.textScale
+        amoled = prefs.amoled
     ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
-            floatingActionButton = {
-                if (screen == Screen.LIBRARY) {
-                    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                        val data = result.data
-                        if (result.resultCode == Activity.RESULT_OK && data != null) {
-                            getUris(data).firstOrNull()?.let { model.open(it, data.flags) }
-                        }
-                    }
-                    ExtendedFloatingActionButton(
-                        onClick = { picker.launch(pdfPicker()) },
-                        modifier = Modifier.padding(bottom = LectorSpacing.navClearance),
-                        icon = { Icon(Icons.Default.Add, null) },
-                        text = {
-                            Text(
-                                text = stringResource(R.string.library_open_pdf),
-                                style = MaterialTheme.typography.labelLargeEmphasized
-                            )
-                        }
-                    )
+            bottomBar = {
+                AnimatedVisibility(
+                    visible = showBottomBar,
+                    enter = LectorMotion.toolbarEnter(),
+                    exit = LectorMotion.toolbarExit()
+                ) {
+                    MainShortNavigationBar(screen, model::selectTab)
                 }
             },
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = if (reading && prefs.fullscreen) WindowInsets(0) else WindowInsets.safeDrawing
+            contentWindowInsets = if (reading) WindowInsets(0) else WindowInsets.safeDrawing
         ) { insets ->
-            Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-                when (screen) {
-                    Screen.LIBRARY -> LibraryScreen(model)
-                    Screen.READER -> active?.let { data -> key(data.session.document.uri) { ReaderScreen(model, data, prefs) } }
-                    Screen.SETTINGS -> SettingsScreen(model, prefs)
-                    Screen.TOOLS -> ToolsScreen(model)
+            Row(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+                if (useRail && !reading) {
+                    MainWideNavigationRail(screen, model::selectTab)
                 }
-                if (!reading) Box(Modifier.align(Alignment.BottomCenter)) {
-                    MainNavigation(screen, model::selectTab)
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    when (screen) {
+                        Screen.LIBRARY -> LibraryScreen(model)
+                        Screen.READER -> active?.let { data -> key(data.session.document.uri) { ReaderScreen(model, data, prefs) } }
+                        Screen.SETTINGS -> SettingsScreen(model, prefs)
+                        Screen.TOOLS -> ToolsScreen(model)
+                    }
                 }
             }
         }
@@ -211,16 +248,63 @@ fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
                 dismissButton = { TextButton(onClick = model::dismissPassword) { Text(stringResource(R.string.common_cancel)) } }
             )
         }
-        busy?.let { label ->
-            Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        busy?.let { state ->
+            Dialog(
+                onDismissRequest = { if (state.cancellable) model.cancelActiveTask() },
+                properties = DialogProperties(
+                    dismissOnBackPress = state.cancellable,
+                    dismissOnClickOutside = false
+                )
+            ) {
                 Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 4.dp) {
-                    Row(
-                        modifier = Modifier.padding(LectorSpacing.xxl),
-                        horizontalArrangement = Arrangement.spacedBy(LectorSpacing.lg),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(Modifier.size(28.dp))
-                        Text(label, style = MaterialTheme.typography.titleMediumEmphasized)
+                    if (state.progress != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(LectorSpacing.xxl),
+                            verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                        ) {
+                            Text(state.label, style = MaterialTheme.typography.titleMediumEmphasized)
+                            LinearWavyProgressIndicator(
+                                progress = { state.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_percent_value, (state.progress * 100f).roundToInt()),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Spacer(Modifier.weight(1f))
+                                if (state.cancellable) {
+                                    TextButton(onClick = model::cancelActiveTask) {
+                                        Text(stringResource(R.string.common_cancel))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.padding(LectorSpacing.xxl),
+                            verticalArrangement = Arrangement.spacedBy(LectorSpacing.md)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(LectorSpacing.lg),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LectorLoadingIndicator(Modifier.size(40.dp))
+                                Text(state.label, style = MaterialTheme.typography.titleMediumEmphasized)
+                            }
+                            if (state.cancellable) {
+                                TextButton(
+                                    onClick = model::cancelActiveTask,
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text(stringResource(R.string.common_cancel))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -229,44 +313,48 @@ fun LectorApp(activity: ComponentActivity, model: LectorViewModel) {
 }
 
 @Composable
-private fun MainNavigation(screen: Screen, select: (Screen) -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = LectorSpacing.lg, vertical = LectorSpacing.md),
-        shape = MaterialTheme.shapes.extraLargeIncreased,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f),
-        shadowElevation = 8.dp
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = LectorSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceAround
-        ) {
-            NavDestination(Icons.Default.Home, stringResource(R.string.nav_home), screen == Screen.LIBRARY) { select(Screen.LIBRARY) }
-            NavDestination(Icons.Default.Build, stringResource(R.string.nav_tools), screen == Screen.TOOLS) { select(Screen.TOOLS) }
-            NavDestination(Icons.Default.Settings, stringResource(R.string.nav_settings), screen == Screen.SETTINGS) { select(Screen.SETTINGS) }
+private fun MainShortNavigationBar(screen: Screen, select: (Screen) -> Unit) {
+    ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        for (tab in mainNavTabs) {
+            val selected = screen == tab.screen
+            val label = stringResource(tab.labelRes)
+            ShortNavigationBarItem(
+                selected = selected,
+                onClick = { select(tab.screen) },
+                icon = { Icon(tab.icon, label) },
+                label = {
+                    Text(
+                        text = label,
+                        style = if (selected) MaterialTheme.typography.labelMediumEmphasized
+                        else MaterialTheme.typography.labelMedium
+                    )
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun RowScope.NavDestination(icon: ImageVector, label: String, selected: Boolean, click: () -> Unit) {
-    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .heightIn(min = LectorSpacing.minTouchTarget)
-            .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = click)
-            .padding(vertical = LectorSpacing.sm),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, label, tint = color, modifier = Modifier.size(LectorSpacing.iconSize))
-        Text(
-            text = label,
-            color = color,
-            style = if (selected) MaterialTheme.typography.labelSmallEmphasized else MaterialTheme.typography.labelSmall
-        )
+private fun MainWideNavigationRail(screen: Screen, select: (Screen) -> Unit) {
+    val state = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Collapsed)
+    WideNavigationRail(state = state) {
+        for (tab in mainNavTabs) {
+            val selected = screen == tab.screen
+            val label = stringResource(tab.labelRes)
+            WideNavigationRailItem(
+                selected = selected,
+                onClick = { select(tab.screen) },
+                icon = { Icon(tab.icon, label) },
+                label = {
+                    Text(
+                        text = label,
+                        style = if (selected) MaterialTheme.typography.labelMediumEmphasized
+                        else MaterialTheme.typography.labelMedium
+                    )
+                },
+                railExpanded = state.targetValue == WideNavigationRailValue.Expanded
+            )
+        }
     }
 }
 
@@ -638,13 +726,53 @@ fun ShareSheet(
 @Composable
 fun ActionRow(icon: ImageVector, title: String, detail: String? = null, click: () -> Unit) {
     ListItem(
-        headlineContent = { Text(title, style = MaterialTheme.typography.titleSmallEmphasized) },
-        supportingContent = if (detail == null) null else ({ Text(detail) }),
+        onClick = click,
         leadingContent = { IconBadge(icon) },
+        supportingContent = if (detail == null) null else ({ Text(detail) }),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = LectorSpacing.minTouchTarget)
-            .clickable(onClick = click)
-    )
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmallEmphasized)
+    }
+}
+
+@Composable
+fun SegmentedActionRow(
+    index: Int,
+    count: Int,
+    icon: ImageVector,
+    title: String,
+    detail: String? = null,
+    roundIcon: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
+    val colors = ListItemDefaults.segmentedColors()
+    if (onClick != null) {
+        SegmentedListItem(
+            onClick = onClick,
+            shapes = shapes,
+            colors = colors,
+            leadingContent = { IconBadge(icon, round = roundIcon) },
+            supportingContent = if (detail == null) null else ({ Text(detail) }),
+            trailingContent = trailing,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmallEmphasized)
+        }
+    } else {
+        SegmentedListItem(
+            shapes = shapes,
+            colors = colors,
+            leadingContent = { IconBadge(icon, round = roundIcon) },
+            supportingContent = if (detail == null) null else ({ Text(detail) }),
+            trailingContent = trailing,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmallEmphasized)
+        }
+    }
 }
