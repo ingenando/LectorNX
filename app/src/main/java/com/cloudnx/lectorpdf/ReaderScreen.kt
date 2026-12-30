@@ -12,7 +12,6 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -579,119 +578,114 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             }
         }
 
-        // Top floating bar: Back, Document name, Current page pill, Search, Menu
+        // Integrated full-width top bar: Back, Document name, Current page, Search, Menu
         AnimatedVisibility(
             visible = showBars,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
             enter = LectorMotion.toolbarEnter(),
             exit = LectorMotion.toolbarExit()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.sm)
-            ) {
+            Column(Modifier.fillMaxWidth()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .95f),
-                    shadowElevation = 4.dp
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f),
+                    tonalElevation = 2.dp,
+                    shadowElevation = 3.dp
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = LectorSpacing.xs, vertical = LectorSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = ::leave) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_back_cd))
-                        }
-                        Column(Modifier.weight(1f).padding(end = LectorSpacing.xs)) {
-                            Text(
-                                text = document.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMediumEmphasized
-                            )
-                            if (prefs.indicator) {
-                                Text(
-                                    text = if (columns == 2 && page + 1 < total) {
-                                        stringResource(R.string.common_pages_range_of_total, page + 1, page + 2, total)
-                                    } else {
-                                        stringResource(R.string.common_page_of_total, page + 1, total)
-                                    },
-                                    modifier = Modifier.clickable { panel = "jump" }.padding(vertical = LectorSpacing.xs),
-                                    style = MaterialTheme.typography.labelSmallEmphasized,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        IconButton(onClick = ::toggleSearch) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = stringResource(R.string.reader_action_search),
-                                tint = if (searching) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Default.MoreVert, stringResource(R.string.reader_more_cd))
-                        }
-                    }
-                }
-
-                if (searching) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(top = LectorSpacing.sm),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f),
-                        shadowElevation = 4.dp
+                            .statusBarsPadding()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = LectorSpacing.md, end = LectorSpacing.xs, top = LectorSpacing.xs, bottom = LectorSpacing.xs),
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = LectorSpacing.xs, vertical = LectorSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
-                                value = search.query,
-                                onValueChange = model::search,
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                placeholder = { Text(stringResource(R.string.reader_search_placeholder)) },
-                                shape = MaterialTheme.shapes.medium
-                            )
-                            if (search.running) {
-                                LectorLoadingIndicator(Modifier.padding(start = LectorSpacing.sm, end = LectorSpacing.xs).size(24.dp))
+                            IconButton(onClick = ::leave) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_back_cd))
                             }
-                            if (search.results.isNotEmpty() || !search.running) {
-                                val safeHit = if (search.results.isEmpty()) 0 else hit.coerceIn(0, search.results.lastIndex)
-                                val counterText = if (search.results.isEmpty()) stringResource(R.string.reader_search_zero)
-                                else stringResource(R.string.reader_search_counter, safeHit + 1, search.results.size)
-                                val counterState = if (search.results.isEmpty()) stringResource(R.string.reader_search_no_matches)
-                                else stringResource(R.string.reader_search_match_state, safeHit + 1, search.results.size)
+                            Column(Modifier.weight(1f).padding(end = LectorSpacing.xs)) {
                                 Text(
-                                    text = counterText,
-                                    modifier = Modifier.padding(start = LectorSpacing.sm).semantics {
-                                        liveRegion = LiveRegionMode.Polite
-                                        stateDescription = counterState
-                                    },
-                                    style = MaterialTheme.typography.labelSmallEmphasized
+                                    text = document.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.titleMediumEmphasized
                                 )
-                            }
-                            if (search.running) {
-                                IconButton(onClick = model::cancelSearch) {
-                                    Icon(Icons.Default.StopCircle, stringResource(R.string.reader_search_cancel_cd))
+                                if (prefs.indicator) {
+                                    Text(
+                                        text = if (columns == 2 && page + 1 < total) {
+                                            stringResource(R.string.common_pages_range_of_total, page + 1, page + 2, total)
+                                        } else {
+                                            stringResource(R.string.common_page_of_total, page + 1, total)
+                                        },
+                                        modifier = Modifier.clickable { panel = "jump" }.padding(vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
-                            IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) {
-                                Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.reader_search_prev_cd))
-                            }
-                            IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) {
-                                Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.reader_search_next_cd))
-                            }
                             IconButton(onClick = ::toggleSearch) {
-                                Icon(Icons.Default.Close, stringResource(R.string.reader_search_close_cd))
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.reader_action_search),
+                                    tint = if (searching) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            IconButton(onClick = { menu = true }) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.reader_more_cd))
+                            }
+                        }
+
+                        if (searching) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = LectorSpacing.md, end = LectorSpacing.xs, bottom = LectorSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = search.query,
+                                    onValueChange = model::search,
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    placeholder = { Text(stringResource(R.string.reader_search_placeholder)) },
+                                    shape = MaterialTheme.shapes.large
+                                )
+                                if (search.running) {
+                                    LectorLoadingIndicator(Modifier.padding(start = LectorSpacing.sm, end = LectorSpacing.xs).size(24.dp))
+                                }
+                                if (search.results.isNotEmpty() || !search.running) {
+                                    val safeHit = if (search.results.isEmpty()) 0 else hit.coerceIn(0, search.results.lastIndex)
+                                    val counterText = if (search.results.isEmpty()) stringResource(R.string.reader_search_zero)
+                                    else stringResource(R.string.reader_search_counter, safeHit + 1, search.results.size)
+                                    val counterState = if (search.results.isEmpty()) stringResource(R.string.reader_search_no_matches)
+                                    else stringResource(R.string.reader_search_match_state, safeHit + 1, search.results.size)
+                                    Text(
+                                        text = counterText,
+                                        modifier = Modifier.padding(start = LectorSpacing.sm).semantics {
+                                            liveRegion = LiveRegionMode.Polite
+                                            stateDescription = counterState
+                                        },
+                                        style = MaterialTheme.typography.labelSmallEmphasized
+                                    )
+                                }
+                                if (search.running) {
+                                    IconButton(onClick = model::cancelSearch) {
+                                        Icon(Icons.Default.StopCircle, stringResource(R.string.reader_search_cancel_cd))
+                                    }
+                                }
+                                IconButton(onClick = { stepHit(-1) }, enabled = search.results.isNotEmpty()) {
+                                    Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.reader_search_prev_cd))
+                                }
+                                IconButton(onClick = { stepHit(1) }, enabled = search.results.isNotEmpty()) {
+                                    Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.reader_search_next_cd))
+                                }
+                                IconButton(onClick = ::toggleSearch) {
+                                    Icon(Icons.Default.Close, stringResource(R.string.reader_search_close_cd))
+                                }
                             }
                         }
                     }
@@ -699,9 +693,12 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
 
                 if (session.info.rights.fill && session.info.fields.isNotEmpty() && !searching) {
                     Surface(
-                        modifier = Modifier.padding(top = LectorSpacing.sm),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LectorSpacing.md, vertical = LectorSpacing.sm),
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .95f)
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .95f),
+                        shadowElevation = 2.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = LectorSpacing.md, end = LectorSpacing.sm),
@@ -732,7 +729,7 @@ fun ReaderScreen(model: LectorViewModel, data: ReaderData, prefs: Preferences) {
             val effectiveRect = anchorRect ?: fallbackRect
             var menuSize by remember { mutableStateOf(IntSize(with(density) { 296.dp.roundToPx() }, with(density) { 56.dp.roundToPx() })) }
             val topSafePx = with(density) {
-                WindowInsets.statusBars.getTop(this).toFloat() + if (showBars) 84.dp.toPx() else 8.dp.toPx()
+                WindowInsets.statusBars.getTop(this).toFloat() + if (showBars) 64.dp.toPx() else 8.dp.toPx()
             }
             val bottomSafePx = with(density) {
                 WindowInsets.navigationBars.getBottom(this).toFloat() + 20.dp.toPx()
@@ -1481,7 +1478,7 @@ private fun FloatingSelectionMenu(
         modifier = modifier,
         shape = LectorShapes.Pill,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 3.dp,
         shadowElevation = 8.dp
     ) {
         Row(
@@ -1497,7 +1494,11 @@ private fun FloatingSelectionMenu(
                 }
                 DropdownMenu(
                     expanded = moreExpanded,
-                    onDismissRequest = { onToggleMore(false) }
+                    onDismissRequest = { onToggleMore(false) },
+                    shape = MaterialTheme.shapes.large,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 8.dp
                 ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.reader_tool_strike)) },

@@ -753,7 +753,14 @@ private fun MergeRow(model: LectorViewModel, file: ToolFile, index: Int, total: 
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.tool_order_options_cd)) }
-                DropdownMenu(menu, { menu = false }) {
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                    shape = MaterialTheme.shapes.large,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 6.dp
+                ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.tool_move_up)) },
                         enabled = index > 0,
